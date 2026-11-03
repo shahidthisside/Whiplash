@@ -102,10 +102,14 @@ fun rememberArtworkPalette(artworkUri: String?, enabled: Boolean): State<Artwork
             // downloaded bytes, not decoded pixels, so reading it is safe.
             .memoryCachePolicy(CachePolicy.DISABLED)
             .build()
-        val result = context.imageLoader.execute(request) as? SuccessResult ?: return@produceState
-        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@produceState
+        val result = context.imageLoader.execute(request) as? SuccessResult
+        // No cover (a device song without art) or it can't be read: take the
+        // colours from the generated cover the player shows instead. Not
+        // cached, so changing the cover style in Settings recolours the player.
+        val real = (result?.drawable as? BitmapDrawable)?.bitmap
+        val bitmap = real ?: com.whiplash.music.artwork.GeneratedCover.render(artworkUri, PALETTE_SAMPLE_PX)
         val palette = withContext(Dispatchers.Default) { paletteFrom(bitmap) } ?: return@produceState
-        synchronized(paletteCache) { paletteCache[artworkUri] = palette }
+        if (real != null) synchronized(paletteCache) { paletteCache[artworkUri] = palette }
         value = palette
     }
 }

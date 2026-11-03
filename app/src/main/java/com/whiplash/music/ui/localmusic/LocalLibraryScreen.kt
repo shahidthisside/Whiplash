@@ -373,27 +373,15 @@ internal fun artistArtworks(songs: List<PlayableItem.LocalTrack>): Map<String, S
         .groupBy { it.artist.lowercase() }
         .mapValues { (_, list) -> list.first().artworkUri!! }
 
-/** Artwork, or a tinted tile with [fallbackIcon] if there's none or it fails to load. */
+/** Artwork, or a generated cover if there's none or it fails to load. [fallbackIcon] is kept for callers; the generated cover replaces it. */
 @Composable
 internal fun LocalArtwork(
     uri: String?,
     name: String,
-    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    @Suppress("UNUSED_PARAMETER") fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier,
 ) {
-    var failed by remember(uri) { mutableStateOf(false) }
-    Box(modifier = modifier) {
-        com.whiplash.music.ui.theme.GradientIconCover(fallbackIcon, com.whiplash.music.ui.theme.tintForName(name), Modifier.fillMaxSize())
-        if (uri != null && !failed) {
-            coil.compose.AsyncImage(
-                model = coil.request.ImageRequest.Builder(LocalContext.current).data(uri).crossfade(true).build(),
-                contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                onError = { failed = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
+    com.whiplash.music.ui.theme.ArtworkWithFallback(artworkUri = uri, seed = uri ?: name, modifier = modifier)
 }
 
 /** Albums as a cover grid. */

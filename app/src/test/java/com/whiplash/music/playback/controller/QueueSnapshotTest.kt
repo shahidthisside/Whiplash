@@ -14,7 +14,7 @@ import java.nio.file.Files
 
 class QueueSnapshotTest {
     private val yt = PlayableItem.YoutubeTrack("v1", "Song", "Artist", "Album", "https://img/1.jpg", 200_000L)
-    private val local = PlayableItem.LocalTrack("42", "Local", "Me", null, null, 180_000L, "content://media/external/audio/media/42")
+    private val local = PlayableItem.LocalTrack("42", "Local", "Me", null, "content://media/external/audio/media/42/albumart", 180_000L, "content://media/external/audio/media/42")
     private val dl = PlayableItem.DownloadedTrack("v2", "Saved", "Artist 2", null, "file:///art.jpg", 150_000L, "file:///song.m4a")
 
     private val snapshot = QueueSnapshot(
@@ -29,6 +29,15 @@ class QueueSnapshotTest {
 
     @Test fun roundTripsEveryKindOfSong() {
         assertEquals(snapshot, QueueSnapshot.decode(QueueSnapshot.encode(snapshot)))
+    }
+
+    @Test fun anOldSavedDeviceSongGetsItsOwnCoverLink() {
+        // Older builds saved the album-wide link, which showed one song's art on the whole folder.
+        val old = QueueSnapshot.encode(snapshot)
+            .replace("content://media/external/audio/media/42/albumart".replace("/", "\\/"), "content:\\/\\/media\\/external\\/audio\\/albumart\\/7")
+            .replace("content://media/external/audio/media/42/albumart", "content://media/external/audio/albumart/7")
+        val decoded = QueueSnapshot.decode(old)!!
+        assertEquals("content://media/external/audio/media/42/albumart", decoded.items[1].artworkUri)
     }
 
     @Test fun unreadableSongsAreDroppedAndTheIndexStaysInRange() {

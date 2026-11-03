@@ -123,7 +123,7 @@ private fun LocalSongEntity.toDomain(): PlayableItem.LocalTrack = PlayableItem.L
     title = title,
     artist = artist,
     album = album,
-    artworkUri = albumId?.let { "content://media/external/audio/albumart/$it" },
+    artworkUri = com.whiplash.music.domain.model.localArtworkUri(mediaStoreId.toString()),
     durationMs = durationMs,
     mediaStoreUri = uri,
 )

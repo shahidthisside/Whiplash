@@ -210,6 +210,17 @@ class SettingsViewModel(
         viewModelScope.launch { repository.setReduceAnimations(enabled) }
     }
 
+    val generatedCoverConfig: StateFlow<com.whiplash.music.artwork.CoverConfig> = repository.generatedCoverConfig
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.whiplash.music.artwork.CoverConfig())
+
+    fun setGeneratedCoverStyle(style: com.whiplash.music.artwork.CoverConfig.Style) {
+        viewModelScope.launch { repository.setGeneratedCoverStyle(style) }
+    }
+
+    fun shuffleGeneratedCovers(reset: Boolean = false) {
+        viewModelScope.launch { repository.shuffleGeneratedCovers(reset) }
+    }
+
     val statsForNerdsEnabled: StateFlow<Boolean> = repository.statsForNerdsEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 

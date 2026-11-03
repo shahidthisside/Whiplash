@@ -1083,17 +1083,11 @@ private fun SpeedDialTile(
                 .background(WhiplashColors.surfaceElevated)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         ) {
-            if (track.artworkUri != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(track.artworkUri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            com.whiplash.music.ui.theme.ArtworkWithFallback(
+                artworkUri = track.artworkUri,
+                seed = track.artworkUri ?: "${track.title} ${track.artist}",
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         Text(
             text = track.title,
@@ -1276,14 +1270,11 @@ private fun QuickPickTile(
                 .clip(RoundedCornerShape(WhiplashRadius.medium))
                 .background(WhiplashColors.surfaceElevated),
         ) {
-            if (track.artworkUri != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(track.artworkUri).crossfade(true).build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            com.whiplash.music.ui.theme.ArtworkWithFallback(
+                artworkUri = track.artworkUri,
+                seed = track.artworkUri ?: "${track.title} ${track.artist}",
+                modifier = Modifier.fillMaxSize(),
+            )
             if (selected) Box(Modifier.matchParentSize().background(WhiplashColors.background.copy(alpha = 0.45f)))
             com.whiplash.music.ui.common.SelectionCheck(visible = selected, modifier = Modifier.align(Alignment.Center), size = 36.dp)
         }

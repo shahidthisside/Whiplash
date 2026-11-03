@@ -98,7 +98,8 @@ data class QueueSnapshot(
             val duration = o.optLong("durationMs")
             return when (o.optString("type")) {
                 "youtube" -> PlayableItem.YoutubeTrack(id, title, artist, album, art, duration)
-                "local" -> PlayableItem.LocalTrack(id, title, artist, album, art, duration, o.optNullableString("uri") ?: return null)
+                // A queue saved by an older build holds the album-wide cover link; use the song's own.
+                "local" -> PlayableItem.LocalTrack(id, title, artist, album, com.whiplash.music.domain.model.localArtworkUri(id), duration, o.optNullableString("uri") ?: return null)
                 "download" -> PlayableItem.DownloadedTrack(id, title, artist, album, art, duration, o.optNullableString("uri") ?: return null)
                 else -> null
             }

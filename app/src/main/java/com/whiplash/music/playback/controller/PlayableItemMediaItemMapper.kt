@@ -39,7 +39,12 @@ import java.io.File
  */
 object PlayableItemMediaItemMapper {
 
-    fun toMediaItem(item: PlayableItem, resolvedStreamUrl: String? = null): MediaItem {
+    /**
+     * [artworkData], when given, is the cover itself (a device song's
+     * generated cover). It replaces the artwork link, so the lock screen and
+     * notification never try a link that can't load.
+     */
+    fun toMediaItem(item: PlayableItem, resolvedStreamUrl: String? = null, artworkData: ByteArray? = null): MediaItem {
         // DownloadedTrack's artworkUri is a plain local file path (see
         // DownloadManager), not a URI string — Uri.parse (what the
         // String.toUri() extension does) would produce a schemeless URI
@@ -53,7 +58,13 @@ object PlayableItemMediaItemMapper {
             .setTitle(item.title)
             .setArtist(item.artist)
             .setAlbumTitle(item.album)
-            .setArtworkUri(artworkUri)
+            .apply {
+                if (artworkData != null) {
+                    setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                } else {
+                    setArtworkUri(artworkUri)
+                }
+            }
             // Publish the duration we already know, which every PlayableItem
             // carries before playback even starts.
             //

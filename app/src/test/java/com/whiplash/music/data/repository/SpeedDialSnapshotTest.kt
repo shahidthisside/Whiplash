@@ -14,7 +14,7 @@ class SpeedDialSnapshotTest {
 
     private val items = listOf(
         PlayableItem.YoutubeTrack("abcdefghijk", "Song", "Artist", null, "https://i.ytimg.com/vi/abcdefghijk/hq720.jpg", 200_000L),
-        PlayableItem.LocalTrack("42", "Local", "Me", "Album", null, 100_000L, "content://media/external/audio/media/42"),
+        PlayableItem.LocalTrack("42", "Local", "Me", "Album", "content://media/external/audio/media/42/albumart", 100_000L, "content://media/external/audio/media/42"),
         PlayableItem.DownloadedTrack("zyxwvutsrqp", "Saved", "Them", null, null, 150_000L, "file:///data/x.webm"),
     )
 

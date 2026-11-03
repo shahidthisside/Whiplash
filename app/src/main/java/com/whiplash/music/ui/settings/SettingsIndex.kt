@@ -70,6 +70,7 @@ enum class SettingEntry(val section: SettingsSection, val title: String, val key
     CUSTOM_THEME(SettingsSection.APPEARANCE, "Custom theme", "create own theme background accent colours colors"),
     THEME(SettingsSection.APPEARANCE, "Accent colour", "accents color colour palette tint highlight"),
     REDUCE_ANIMATIONS(SettingsSection.APPEARANCE, "Reduce animations", "motion accessibility transitions"),
+    GENERATED_COVERS(SettingsSection.APPEARANCE, "Covers for songs without art", "generated artwork album art cover placeholder missing blank device local songs shuffle colours colors pastel vivid moody plain"),
     ACCOUNT_SYNC(SettingsSection.ACCOUNT, "Account & sync", "google sign in login profile cloud drive devices phone restore"),
     AUTO_SYNC(SettingsSection.ACCOUNT, "Auto-sync", "background automatic cloud offline online"),
     SYNC_CATEGORIES(SettingsSection.ACCOUNT, "Choose what syncs", "categories playlists favourites history speed dial settings select"),

@@ -399,15 +399,10 @@ fun FullPlayerScreen(
             .clip(RoundedCornerShape(WhiplashRadius.extraLarge))
             .background(WhiplashColors.surfaceElevated),
     ) {
-        if (currentTrack?.artworkUri != null) {
-            val context = LocalContext.current
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(currentTrack.artworkUri)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+        if (currentTrack != null) {
+            com.whiplash.music.ui.theme.ArtworkWithFallback(
+                artworkUri = currentTrack.artworkUri,
+                seed = currentTrack.artworkUri ?: "${currentTrack.title} ${currentTrack.artist}",
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1358,16 +1353,12 @@ private fun CollapsedPlayerHeader(
                 .clip(RoundedCornerShape(WhiplashRadius.small))
                 .background(WhiplashColors.surfaceElevated),
         ) {
-            if (item.artworkUri != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(item.artworkUri)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            com.whiplash.music.ui.theme.ArtworkWithFallback(
+                artworkUri = item.artworkUri,
+                seed = item.artworkUri ?: "${item.title} ${item.artist}",
+                crossfade = false,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1438,10 +1429,9 @@ private fun HeroArtwork(
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current).data(uri).build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
+                    com.whiplash.music.ui.theme.ArtworkWithFallback(
+                        artworkUri = uri,
+                        crossfade = false,
                         modifier = Modifier
                             .requiredWidth(maxWidth)
                             .requiredHeight(maxOf(maxWidth, maxHeight)),

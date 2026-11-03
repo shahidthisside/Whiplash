@@ -73,11 +73,15 @@ class ChunkedDataSource(
     override fun open(dataSpec: DataSpec): Long {
         this.dataSpec = dataSpec
         val requestedLength = dataSpec.length
-        if (requestedLength != C.LENGTH_UNSET.toLong() && requestedLength <= chunkBytes) {
-            // Already a small, bounded request (e.g. read-ahead priming a
-            // handful of bytes, or the upstream cache asking for exactly
-            // what it's missing) — chunking it further would only add
-            // request overhead for no throughput benefit.
+        if (LocalFirstDataSourceFactory.isLocal(dataSpec.uri) ||
+            (requestedLength != C.LENGTH_UNSET.toLong() && requestedLength <= chunkBytes)
+        ) {
+            // A file on the phone: its length comes back from open() and
+            // there's no server throttling to work around, so chunking would
+            // only hide that length. Or already a small, bounded request
+            // (e.g. read-ahead priming a handful of bytes, or the upstream
+            // cache asking for exactly what it's missing) — chunking it
+            // further would only add request overhead for no benefit.
             passthrough = true
             return upstream.open(dataSpec)
         }

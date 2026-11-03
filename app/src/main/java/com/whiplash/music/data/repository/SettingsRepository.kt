@@ -269,6 +269,27 @@ class SettingsRepository(context: Context) {
         dataStore.edit { prefs -> prefs[REDUCE_ANIMATIONS_KEY] = enabled }
     }
 
+    /** How covers are drawn for songs with no artwork (Appearance). Vivid, unshuffled by default. */
+    val generatedCoverConfig: Flow<com.whiplash.music.artwork.CoverConfig> = dataStore.data.map { prefs ->
+        com.whiplash.music.artwork.CoverConfig(
+            style = prefs[GENERATED_COVER_STYLE_KEY]
+                ?.let { name -> com.whiplash.music.artwork.CoverConfig.Style.entries.firstOrNull { it.name == name } }
+                ?: com.whiplash.music.artwork.CoverConfig.Style.VIVID,
+            shuffle = prefs[GENERATED_COVER_SHUFFLE_KEY] ?: 0,
+        )
+    }
+
+    suspend fun setGeneratedCoverStyle(style: com.whiplash.music.artwork.CoverConfig.Style) {
+        dataStore.edit { prefs -> prefs[GENERATED_COVER_STYLE_KEY] = style.name }
+    }
+
+    /** New colours for every generated cover; [reset] goes back to the original ones. */
+    suspend fun shuffleGeneratedCovers(reset: Boolean = false) {
+        dataStore.edit { prefs ->
+            prefs[GENERATED_COVER_SHUFFLE_KEY] = if (reset) 0 else ((prefs[GENERATED_COVER_SHUFFLE_KEY] ?: 0) % 9_999) + 1
+        }
+    }
+
     /**
      * Colours the full player from the current cover: a mesh-gradient
      * backdrop sampled from the artwork and an accent for the play button
@@ -637,6 +658,8 @@ class SettingsRepository(context: Context) {
         val SKIP_SILENCE_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("skip_silence_enabled")
         val DOWNLOAD_WIFI_ONLY_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("download_wifi_only")
         val REDUCE_ANIMATIONS_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("reduce_animations")
+        val GENERATED_COVER_STYLE_KEY: Preferences.Key<String> = stringPreferencesKey("generated_cover_style")
+        val GENERATED_COVER_SHUFFLE_KEY: Preferences.Key<Int> = intPreferencesKey("generated_cover_shuffle")
         val PLAYER_ARTWORK_COLORS_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("player_artwork_colors")
         val PLAYER_LYRIC_STRIP_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("player_lyric_strip")
         val SWIPE_UP_LYRICS_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("player_swipe_up_lyrics")

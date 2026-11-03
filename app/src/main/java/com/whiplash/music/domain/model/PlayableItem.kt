@@ -75,6 +75,17 @@ enum class MediaSource {
 }
 
 /**
+ * The cover embedded in the device song with MediaStore id [mediaStoreId].
+ *
+ * Per song, not per album: MediaStore puts every untagged file in a folder
+ * under one album (often "Download" or the folder name), so the album's
+ * cover link showed the first such song's art on all of them. When the
+ * song has no embedded art this link fails to load and the app shows a
+ * generated cover instead.
+ */
+fun localArtworkUri(mediaStoreId: String): String = "content://media/external/audio/media/$mediaStoreId/albumart"
+
+/**
  * Identity key for "is this the same track" comparisons that must treat
  * [MediaSource.YOUTUBE] and [MediaSource.DOWNLOAD] as equivalent — a
  * [PlayableItem.DownloadedTrack]'s [PlayableItem.id] is always the exact

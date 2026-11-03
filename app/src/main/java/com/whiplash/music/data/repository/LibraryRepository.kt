@@ -476,7 +476,9 @@ class LibraryRepository(
                         title = it.title,
                         artist = it.artist,
                         album = it.album,
-                        artworkUri = null,
+                        // Was null, so a device song in Favorites, History,
+                        // a playlist or Speed dial always showed a blank tile.
+                        artworkUri = com.whiplash.music.domain.model.localArtworkUri(it.mediaStoreId.toString()),
                         durationMs = it.durationMs,
                         mediaStoreUri = it.uri,
                     )

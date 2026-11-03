@@ -112,7 +112,13 @@ class WhiplashPlaybackService : MediaSessionService() {
             // time.
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(cachingFactory)
+                    // Phone files are read directly; only streams go through the cache.
+                    .setDataSourceFactory(
+                        com.whiplash.music.playback.cache.LocalFirstDataSourceFactory(
+                            local = DefaultDataSource.Factory(this),
+                            network = cachingFactory,
+                        ),
+                    )
                     .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy()),
             )
             // Keeps up to 90 s of audio ahead (default 50 s) once loading is
@@ -166,6 +172,12 @@ class WhiplashPlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setCallback(WhiplashSessionCallback(playbackController, serviceScope))
+            // Same cache Media3 uses by default, plus a generated cover for songs without one.
+            .setBitmapLoader(
+                androidx.media3.session.CacheBitmapLoader(
+                    FallbackBitmapLoader(androidx.media3.datasource.DataSourceBitmapLoader(this)),
+                ),
+            )
             .build()
 
         // Show the notification while a resumed song is still loading (the

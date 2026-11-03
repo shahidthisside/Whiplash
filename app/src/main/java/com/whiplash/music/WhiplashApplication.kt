@@ -268,6 +268,10 @@ class WhiplashApplication : Application() {
         // "accept YouTube cookies" setting does. Needed for song radio.
         org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.setConsentAccepted(true)
         playbackController.connect()
+        // Generated covers for songs without art follow Settings › Appearance, live.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default).launch {
+            settingsRepository.generatedCoverConfig.collect { com.whiplash.music.artwork.GeneratedCover.config.value = it }
+        }
         // Does nothing until the user turns on Account & sync and signs in.
         cloudSyncManager.start()
 

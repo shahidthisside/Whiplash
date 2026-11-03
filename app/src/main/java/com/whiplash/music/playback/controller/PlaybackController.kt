@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.whiplash.music.ui.common.ToastController
+import com.whiplash.music.artwork.LocalCoverArt
 import com.whiplash.music.data.repository.LibraryRepository
 import com.whiplash.music.data.repository.SettingsRepository
 import com.whiplash.music.domain.model.PlayableItem
@@ -1578,8 +1579,37 @@ class PlaybackController(
                 PlayableItemMediaItemMapper.toMediaItem(
                     item,
                     resolvedStreamUrl = "$PENDING_SCHEME://${PlayableItemMediaItemMapper.mediaIdOf(item)}",
+                    artworkData = localCoverOf(item),
                 ),
             )
+        }
+    }
+
+    /** A device song's generated cover, if it's already known to have no art of its own. */
+    private fun localCoverOf(item: PlayableItem): ByteArray? =
+        (item as? PlayableItem.LocalTrack)?.artworkUri?.let(LocalCoverArt::cachedFor)
+
+    /**
+     * The first time a device song plays, checks off the main thread whether
+     * it has art. If it has none, the playing item is swapped in place for
+     * one carrying the generated cover, so the notification and lock screen
+     * show it. Same source, so playback carries on untouched.
+     */
+    private fun checkLocalCover(item: PlayableItem, resolvedStreamUrl: String?) {
+        val uri = (item as? PlayableItem.LocalTrack)?.artworkUri ?: return
+        if (LocalCoverArt.isChecked(uri)) return
+        val mediaId = PlayableItemMediaItemMapper.mediaIdOf(item)
+        scope.launch {
+            val cover = withContext(Dispatchers.IO) { runCatching { LocalCoverArt.resolve(context, uri) }.getOrNull() }
+                ?: return@launch
+            val c = controller ?: return@launch
+            if (c.currentMediaItem?.mediaId != mediaId) return@launch
+            runCatching {
+                c.replaceMediaItem(
+                    c.currentMediaItemIndex,
+                    PlayableItemMediaItemMapper.toMediaItem(item, resolvedStreamUrl, cover),
+                )
+            }
         }
     }
 
@@ -1616,13 +1646,14 @@ class PlaybackController(
             errorRecoveryAttemptedForItemId = null
             networkRetries = 0
         }
-        val mediaItem = PlayableItemMediaItemMapper.toMediaItem(item, resolvedStreamUrl)
+        val mediaItem = PlayableItemMediaItemMapper.toMediaItem(item, resolvedStreamUrl, localCoverOf(item))
         controller?.apply {
             if (startAtMs > 0L) setMediaItem(mediaItem, startAtMs) else setMediaItem(mediaItem)
             prepare()
             if (play && !pausedWhileLoading) play()
         }
         pausedWhileLoading = false
+        checkLocalCover(item, resolvedStreamUrl)
 
         // Two real, separately-reported bugs are fixed by recording the play
         // HERE, sequentially, rather than at the top of [playIndex]:
@@ -1837,6 +1868,7 @@ class PlaybackController(
         return PlayableItemMediaItemMapper.toMediaItem(
             item,
             resolvedStreamUrl = "$PENDING_SCHEME://${PlayableItemMediaItemMapper.mediaIdOf(item)}",
+            artworkData = localCoverOf(item),
         )
     }
 
@@ -2179,7 +2211,9 @@ class PlaybackController(
             }
             current.copy(
                 positionMs = safePos,
-                durationMs = c.duration.coerceAtLeast(0),
+                // Until the player knows the length (or for a file it can't
+                // measure), show the song's own duration rather than 0:00.
+                durationMs = c.duration.takeIf { it > 0 } ?: current.currentItem?.durationMs?.coerceAtLeast(0L) ?: 0L,
                 isPlaying = c.isPlaying,
             )
         }

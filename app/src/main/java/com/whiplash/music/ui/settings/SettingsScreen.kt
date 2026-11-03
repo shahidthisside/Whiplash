@@ -32,6 +32,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudOff
@@ -152,6 +156,7 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
     val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsState()
     val statsForNerdsEnabled by viewModel.statsForNerdsEnabled.collectAsState()
     val reduceAnimations by viewModel.reduceAnimations.collectAsState()
+    val generatedCoverConfig by viewModel.generatedCoverConfig.collectAsState()
     val playerArtworkColors by viewModel.playerArtworkColors.collectAsState()
     val playerLyricStrip by viewModel.playerLyricStrip.collectAsState()
     val swipeUpForLyrics by viewModel.swipeUpForLyrics.collectAsState()
@@ -1274,6 +1279,17 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
                                     subtitle = "Turn off screen transitions and decorative motion in the app.",
                                     checked = reduceAnimations,
                                     onCheckedChange = viewModel::setReduceAnimations,
+                                )
+                            }
+                        }
+
+                        if (shown(SettingEntry.GENERATED_COVERS)) {
+                            SettingItem(divider = rows.next()) {
+                                GeneratedCoverSetting(
+                                    config = generatedCoverConfig,
+                                    onStyle = viewModel::setGeneratedCoverStyle,
+                                    onShuffle = { viewModel.shuffleGeneratedCovers() },
+                                    onReset = { viewModel.shuffleGeneratedCovers(reset = true) },
                                 )
                             }
                         }
@@ -2822,5 +2838,49 @@ private fun wipeAppData(context: android.content.Context) {
     val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
     if (!am.clearApplicationUserData()) {
         com.whiplash.music.ui.common.ToastController.show("Couldn't reset the app")
+    }
+}
+
+/**
+ * Covers for songs without art: a live preview of a few generated covers,
+ * the style, and Shuffle (new colours for every song) / Reset.
+ */
+@Composable
+private fun GeneratedCoverSetting(
+    config: com.whiplash.music.artwork.CoverConfig,
+    onStyle: (com.whiplash.music.artwork.CoverConfig.Style) -> Unit,
+    onShuffle: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceMd)) {
+        SettingRow(
+            title = "Covers for songs without art",
+            icon = Icons.Filled.Palette,
+            subtitle = "Songs on your phone with no cover get a generated one. Each song keeps its own, in the app and on the lock screen.",
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm), modifier = Modifier.fillMaxWidth()) {
+            listOf("Midnight Drive", "Paper Lanterns", "Golden Hour", "Rain on Glass").forEach { name ->
+                com.whiplash.music.ui.theme.GeneratedArtwork(
+                    seed = "preview:$name",
+                    modifier = Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(WhiplashRadius.small)),
+                )
+            }
+        }
+        SegmentedChoice(
+            options = com.whiplash.music.artwork.CoverConfig.Style.entries,
+            selected = config.style,
+            label = { it.label },
+            onSelect = onStyle,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm), modifier = Modifier.fillMaxWidth()) {
+            com.whiplash.music.ui.theme.CollectionPillButton(
+                "Shuffle colours", Icons.Filled.Shuffle, onShuffle, primary = true, modifier = Modifier.weight(1f),
+                enabled = config.style != com.whiplash.music.artwork.CoverConfig.Style.PLAIN,
+            )
+            com.whiplash.music.ui.theme.CollectionPillButton(
+                "Reset", Icons.Filled.Refresh, onReset, primary = false, modifier = Modifier.weight(1f),
+                enabled = config.shuffle != 0,
+            )
+        }
     }
 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -39,7 +41,12 @@ fun GlassArtworkThumbnail(
             .clip(shape)
             .background(WhiplashColors.surfaceSheet),
     ) {
-        if (artworkUri != null) {
+        // A generated cover when there's no artwork or it can't be read, so
+        // a row is never an empty dark square (device songs often have no
+        // art). Not shown while a real cover loads, so it never flashes.
+        var failed by androidx.compose.runtime.remember(artworkUri) { androidx.compose.runtime.mutableStateOf(false) }
+        if (artworkUri == null || failed) GeneratedArtwork(artworkUri ?: "whiplash", Modifier.size(size))
+        if (artworkUri != null && !failed) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(artworkUri)
@@ -47,6 +54,7 @@ fun GlassArtworkThumbnail(
                     .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = { failed = true },
                 modifier = Modifier.size(size),
             )
         }

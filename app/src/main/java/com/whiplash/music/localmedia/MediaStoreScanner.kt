@@ -86,12 +86,18 @@ class MediaStoreScanner(private val context: Context) {
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                val title = cursor.getString(titleCol) ?: continue
-                val artist = cursor.getString(artistCol) ?: UNKNOWN_ARTIST
+                val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: continue
+                // Android writes "<unknown>" when a file has no artist tag.
+                val artist = cleanTag(cursor.getString(artistCol)) ?: UNKNOWN_ARTIST
                 val artistId = cursor.getLong(artistIdCol)
-                val album = cursor.getString(albumCol)
+                val album = cleanTag(cursor.getString(albumCol))
                 val albumId = if (cursor.isNull(albumIdCol)) null else cursor.getLong(albumIdCol)
-                val duration = cursor.getLong(durationCol)
+                val uri = ContentUris.withAppendedId(collection, id)
+                // MediaStore leaves DURATION at 0 (or null) for some files,
+                // e.g. Ogg/Opus and VBR MP3s on older Android or ones copied
+                // in before the scanner finished. Read it from the file then,
+                // so the song list and the lock screen still have a time.
+                val duration = cursor.getLong(durationCol).takeIf { it > 0 } ?: readDurationMs(uri) ?: 0L
                 val track = if (cursor.isNull(trackCol)) null else cursor.getInt(trackCol)
                 val year = if (cursor.isNull(yearCol) || cursor.getInt(yearCol) == 0) null else cursor.getInt(yearCol)
                 val size = cursor.getLong(sizeCol)
@@ -99,9 +105,7 @@ class MediaStoreScanner(private val context: Context) {
                 val dateModified = cursor.getLong(dateModifiedCol)
                 val mimeType = cursor.getString(mimeTypeCol)
                 val genre = genreCol?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
-                val albumArtist = albumArtistCol?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
-
-                val uri = ContentUris.withAppendedId(collection, id)
+                val albumArtist = albumArtistCol?.let { if (cursor.isNull(it)) null else cleanTag(cursor.getString(it)) }
 
                 songs += LocalSongEntity(
                     mediaStoreId = id,
@@ -149,6 +153,19 @@ class MediaStoreScanner(private val context: Context) {
         return if (idx >= 0) idx else null
     }
 
+    /** The file's own duration, for rows where MediaStore has none. Null if it can't be read. */
+    private fun readDurationMs(uri: android.net.Uri): Long? {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(context, uri)
+            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { r.release() }
+        }
+    }
+
     private class AlbumAccumulator(val title: String, val artist: String, val year: Int?) {
         var songCount = 0
     }
@@ -165,7 +182,11 @@ class MediaStoreScanner(private val context: Context) {
     )
 
     companion object {
-        private const val UNKNOWN_ARTIST = "Unknown Artist"
-        private const val UNKNOWN_ALBUM = "Unknown Album"
+        private const val UNKNOWN_ARTIST = "Unknown artist"
+        private const val UNKNOWN_ALBUM = "Unknown album"
+
+        /** A tag value, or null when it's blank or Android's "<unknown>" placeholder. */
+        internal fun cleanTag(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() && !it.equals("<unknown>", ignoreCase = true) }
     }
 }
