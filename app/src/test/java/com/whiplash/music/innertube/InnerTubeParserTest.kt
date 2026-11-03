@@ -34,6 +34,20 @@ class InnerTubeParserTest {
         assertTrue(page.items.all { it.track.title.isNotBlank() && it.track.artworkUri != null })
     }
 
+    @Test fun songSearchReadsRowsInOrder() {
+        val rows = InnerTubeParser.songSearch(fixture("search_songs.json"))
+        assertEquals(4, rows.size)
+        val first = rows.first().track
+        assertEquals("n0GXk_T2zs8", first.id)
+        assertEquals("Training Season", first.title)
+        assertEquals("Dua Lipa", first.artist)
+        assertEquals("Radical Optimism", first.album)
+        assertEquals(210_000L, first.durationMs)
+        assertTrue(rows.all { it.track.artworkUri != null })
+        assertTrue(rows[1].track.title.contains("Live"))
+        assertTrue(InnerTubeParser.songSearch(JSONObject()).isEmpty())
+    }
+
     @Test fun continuationPageParses() {
         val page = InnerTubeParser.radioPage(fixture("next_continuation.json"))
         assertEquals(3, page.items.size)

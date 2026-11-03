@@ -62,6 +62,14 @@ class InnerTubeClient(
         return InnerTubeParser.related(post("browse", JSONObject().put("browseId", browseId)))
     }
 
+    /** YouTube Music's Songs search for [query]: official audio tracks first, as the app shows them. */
+    suspend fun searchSongs(query: String): List<InnerTubeTrack> =
+        InnerTubeParser.songSearch(post("search", JSONObject().put("query", query).put("params", SONGS_PARAMS)))
+
+    /** YouTube Music's Videos search for [query]; same rows as [searchSongs], with each upload's kind. */
+    suspend fun searchVideos(query: String): List<InnerTubeTrack> =
+        InnerTubeParser.songSearch(post("search", JSONObject().put("query", query).put("params", VIDEOS_PARAMS)))
+
     private suspend fun post(endpoint: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val version = version()
         val client = JSONObject()
@@ -133,6 +141,9 @@ class InnerTubeClient(
         const val VERSION_REFRESH_AGE_MS = 24 * 3_600_000L
         const val VERSION_MAX_AGE_MS = 30 * 24 * 3_600_000L
         const val RADIO_PARAMS = "wAEB"
+        // The Songs chip of a search (as music.youtube.com sends it, already URL-encoded).
+        const val SONGS_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+        const val VIDEOS_PARAMS = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
         val JSON = "application/json".toMediaType()
         val VERSION_RX = Regex("\"INNERTUBE_CLIENT_VERSION\":\"(1\\.\\d{8}\\.\\d{2}\\.\\d{2})\"")

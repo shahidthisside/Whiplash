@@ -64,6 +64,41 @@ object InnerTubeParser {
         return InnerTubeRelated(songs.distinctBy { it.track.id }, artists)
     }
 
+    /**
+     * The rows of a Songs search (`search` with the songs filter), in
+     * YouTube Music's order. A search row keeps artist, album and length
+     * together in its second column ("Dua Lipa • Radical Optimism • 3:30").
+     */
+    fun songSearch(json: JSONObject): List<InnerTubeTrack> {
+        val shelves = mutableListOf<JSONObject>()
+        collect(json, "musicShelfRenderer", shelves)
+        val rows = shelves.flatMap { it.optJSONArray("contents").objects() }
+            .mapNotNull { it.optJSONObject("musicResponsiveListItemRenderer") }
+        return rows.mapNotNull(::searchTrack).distinctBy { it.track.id }
+    }
+
+    private fun searchTrack(r: JSONObject): InnerTubeTrack? {
+        val columns = r.optJSONArray("flexColumns").objects().map {
+            it.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text") ?: JSONObject()
+        }
+        val titleRuns = columns.getOrNull(0)?.optJSONArray("runs").objects()
+        val id = r.optJSONObject("playlistItemData")?.optString("videoId")?.ifEmpty { null }
+            ?: titleRuns.firstNotNullOfOrNull { it.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null } }
+            ?: return null
+        val title = titleRuns.joinToString("") { it.optString("text") }.ifEmpty { return null }
+        val credit = columns.getOrNull(1)?.optJSONArray("runs").objects()
+        val artists = credit.filter { pageType(it) == "MUSIC_PAGE_TYPE_ARTIST" }.map { it.optString("text") }
+        val parts = credit.joinToString("") { it.optString("text") }.split(" • ").map { it.trim() }
+        val artist = artists.joinToString(" & ").ifEmpty { parts.firstOrNull().orEmpty() }
+        val album = credit.firstOrNull { pageType(it) == "MUSIC_PAGE_TYPE_ALBUM" }?.optString("text")
+        val length = parts.lastOrNull { LENGTH_RX.matches(it) }
+        val type = findFirst(r, "watchEndpointMusicConfig")?.optString("musicVideoType")
+        return InnerTubeTrack(
+            PlayableItem.YoutubeTrack(id, title, artist, album, artwork(findFirst(r, "musicThumbnailRenderer")?.optJSONObject("thumbnail")), parseLength(length)),
+            kindOf(type, hasViews = false),
+        )
+    }
+
     private fun panelTrack(v: JSONObject): InnerTubeTrack? {
         val id = v.optString("videoId").ifEmpty { return null }
         val title = v.optJSONObject("title").text().ifEmpty { return null }
@@ -181,4 +216,5 @@ object InnerTubeParser {
 
     private val VIEWS_RX = Regex("\\d[\\d.,]*[KMB]? views", RegexOption.IGNORE_CASE)
     private val SIZE_RX = Regex("=w\\d+-h\\d+")
+    private val LENGTH_RX = Regex("\\d{1,2}(:\\d{2}){1,2}")
 }
