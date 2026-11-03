@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Shahid Ansari. All rights reserved.
+  Proprietary software. Copying, modification, rebuilding or redistribution
+  is not permitted without written permission. See LICENSE.
+
+  Official YouTube logo, unchanged, from SVG Logos by Gil Barbara (CC0 1.0) via the Iconify API.
+  The logo is a trademark of its owner and is shown only to say where a link comes from.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34.13dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="180">
+    <path android:fillColor="#FFFF0000" android:pathData="M250.346 28.075A32.18 32.18 0 0 0 227.69 5.418C207.824 0 127.87 0 127.87 0S47.912.164 28.046 5.582A32.18 32.18 0 0 0 5.39 28.24c-6.009 35.298-8.34 89.084.165 122.97a32.18 32.18 0 0 0 22.656 22.657c19.866 5.418 99.822 5.418 99.822 5.418s79.955 0 99.82-5.418a32.18 32.18 0 0 0 22.657-22.657c6.338-35.348 8.291-89.1-.164-123.134"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="m102.421 128.06l66.328-38.418l-66.328-38.418z"/>
+</vector>

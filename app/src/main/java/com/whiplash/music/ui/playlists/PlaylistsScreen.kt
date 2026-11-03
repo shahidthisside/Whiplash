@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import com.whiplash.music.ui.common.selectedHighlight
 import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.PlayArrow
 import kotlinx.coroutines.flow.first
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import kotlinx.coroutines.launch
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -82,15 +82,21 @@ import com.whiplash.music.ui.theme.WhiplashRadius
 fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as WhiplashApplication
-    val viewModel: PlaylistsViewModel = viewModel(factory = PlaylistsViewModelFactory(app.libraryRepository, app.youtubeSearchRepository))
+    val viewModel: PlaylistsViewModel = viewModel(factory = PlaylistsViewModelFactory(app.libraryRepository, app.youtubeSearchRepository, app.spotifyImporter, app.importReviewStore, app.playlistSourceStore))
     val playlists by viewModel.playlists.collectAsState()
     val isImporting by viewModel.isImporting.collectAsState()
+    val importStatus by viewModel.importStatus.collectAsState()
+    val importReviews by viewModel.importReviews.collectAsState()
+    val openReviewId by viewModel.openReview.collectAsState()
+    // Newest import first; only reviews that still have something to look at.
+    val pendingReviews = importReviews.values.filter { it.pending > 0 }.sortedByDescending { it.playlistId }
     val haptic = LocalHapticFeedback.current
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var playlistPendingDelete by remember { mutableStateOf<Playlist?>(null) }
     var playlistPendingRename by remember { mutableStateOf<Playlist?>(null) }
+    var playlistToShare by remember { mutableStateOf<Playlist?>(null) }
     var playlistPendingDownload by remember { mutableStateOf<Playlist?>(null) }
     // Real, reported safety gap (UAT audit finding): unlike every other
     // destructive action in this app (removing a single download,
@@ -179,12 +185,37 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
                 scope.launch { app.settingsRepository.setPlaylistsListView(!listView) }
             },
         )
+        // The running import, in place of a spinner on the button.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = importStatus != null,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
+        ) {
+            // Holds the last status while the card animates away.
+            var shown by remember { mutableStateOf(importStatus) }
+            importStatus?.let { shown = it }
+            shown?.let {
+                ImportProgressCard(
+                    status = it,
+                    onCancel = viewModel::cancelImport,
+                    modifier = Modifier.padding(start = GlassTokens.spaceMd, end = GlassTokens.spaceMd, bottom = GlassTokens.spaceMd),
+                )
+            }
+        }
 
+        pendingReviews.forEach { review ->
+            ImportReviewBanner(
+                review = review,
+                onReview = { viewModel.showReview(review.playlistId) },
+                onClear = { viewModel.clearReview(review.playlistId) },
+                modifier = Modifier.padding(start = GlassTokens.spaceMd, end = GlassTokens.spaceMd, bottom = GlassTokens.spaceMd),
+            )
+        }
         if (playlists.isEmpty()) {
             com.whiplash.music.ui.theme.CollectionEmptyState(
                 icon = Icons.AutoMirrored.Filled.QueueMusic,
                 title = "No playlists yet",
-                message = "Make one for any mood, or bring one over from YouTube with its link.",
+                message = "Make one for any mood, or bring one over from Spotify or YouTube with its link.",
                 tint = WhiplashColors.accent,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,15 +313,33 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
     }
 
     if (showImportDialog) {
-        GlassTextInputDialog(
-            title = "Import playlist from YouTube",
-            placeholder = "Paste a YouTube or YouTube Music playlist link",
-            confirmLabel = "Import",
-            onConfirm = { url ->
+        PlaylistImportSheet(
+            onImport = { url ->
                 viewModel.importPlaylist(url)
                 showImportDialog = false
             },
             onDismiss = { showImportDialog = false },
+            alreadyImported = viewModel::alreadyImported,
+        )
+    }
+
+    playlistToShare?.let { target ->
+        val shareTracks by remember(target.id) { app.libraryRepository.observePlaylistTracks(target.id) }.collectAsState(initial = null)
+        shareTracks?.let { tracks ->
+            PlaylistShareSheet(target.name, tracks, viewModel.sourceOf(target.id), onDismiss = { playlistToShare = null })
+        }
+    }
+
+    openReviewId?.let { importReviews[it] }?.let { report ->
+        SpotifyImportReportSheet(
+            report = report,
+            onOpen = {
+                viewModel.hideReview()
+                playlists.firstOrNull { it.id == report.playlistId }?.let(onOpenPlaylist)
+            },
+            onDismiss = viewModel::hideReview,
+            onAddSuggestion = { song, s -> viewModel.addSuggestion(report.playlistId, song, s) },
+            onAddAllSuggestions = { viewModel.addAllSuggestions(report.playlistId) },
         )
     }
 
@@ -411,6 +460,28 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
                         color = WhiplashColors.textPrimary,
                         modifier = Modifier.padding(start = GlassTokens.spaceMd),
                     )
+                }
+                if (hasTracks) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = GlassTokens.spaceSm)
+                            .clickable(
+                                onClick = {
+                                    playlistToShare = toDelete
+                                    playlistPendingDelete = null
+                                },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, tint = WhiplashColors.textPrimary)
+                        Text(
+                            text = "Share playlist",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = WhiplashColors.textPrimary,
+                            modifier = Modifier.padding(start = GlassTokens.spaceMd),
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -782,16 +853,13 @@ private fun ModernPlaylistsActions(
         com.whiplash.music.ui.theme.CollectionPillButton("New", Icons.Filled.Add, onNew, primary = true)
         Box {
             com.whiplash.music.ui.theme.CollectionPillButton(
-                text = if (isImporting) "Importing…" else "Import",
+                text = "Import",
                 icon = Icons.Filled.Link,
                 onClick = onImport,
                 primary = false,
                 enabled = !isImporting,
-                modifier = Modifier.semantics { contentDescription = "Import playlist from YouTube" },
+                modifier = Modifier.semantics { contentDescription = "Import playlist from Spotify or YouTube" },
             )
-        }
-        if (isImporting) {
-            CircularProgressIndicator(color = WhiplashColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         }
         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         if (showLayoutToggle) {

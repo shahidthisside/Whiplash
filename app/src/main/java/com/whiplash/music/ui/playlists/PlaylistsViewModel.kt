@@ -8,6 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.whiplash.music.data.repository.LibraryRepository
 import com.whiplash.music.data.repository.YoutubeSearchRepository
 import com.whiplash.music.domain.model.Playlist
+import com.whiplash.music.domain.model.toUserFacingMessage
+import com.whiplash.music.data.spotify.SpotifyImportReport
+import com.whiplash.music.data.spotify.SuggestedSong
+import com.whiplash.music.data.spotify.UnmatchedSong
 import com.whiplash.music.ui.common.ToastController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,13 +22,48 @@ import kotlinx.coroutines.launch
 class PlaylistsViewModel(
     private val libraryRepository: LibraryRepository,
     private val youtubeSearchRepository: YoutubeSearchRepository,
+    private val spotifyImporter: com.whiplash.music.data.spotify.SpotifyImporter? = null,
+    private val reviews: com.whiplash.music.data.spotify.ImportReviewStore? = null,
+    private val sources: com.whiplash.music.data.repository.PlaylistSourceStore? = null,
 ) : ViewModel() {
+
+    /** The name of the playlist already imported from [link], if one exists. */
+    fun alreadyImported(link: String): String? {
+        val id = sources?.importedFrom(link) ?: return null
+        return playlists.value.firstOrNull { it.id == id }?.name
+    }
+
+    /** The link a playlist was imported from, for sharing. */
+    fun sourceOf(playlistId: Long): String? = sources?.sourceOf(playlistId)
 
     val playlists: StateFlow<List<Playlist>> = libraryRepository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting
+
+    /** Where a running import is, for the progress card; null when nothing is importing. */
+    private val _importStatus = MutableStateFlow<ImportStatus?>(null)
+    val importStatus: StateFlow<ImportStatus?> = _importStatus
+
+    /** Every open import review, by playlist; kept until cleared, so closing the sheet loses nothing. */
+    val importReviews: StateFlow<Map<Long, SpotifyImportReport>> = reviews?.reviews ?: MutableStateFlow(emptyMap())
+
+    /** The review whose sheet is showing, if any. */
+    private val _openReview = MutableStateFlow<Long?>(null)
+    val openReview: StateFlow<Long?> = _openReview
+
+    fun showReview(playlistId: Long) { _openReview.value = playlistId }
+
+    private var importJob: kotlinx.coroutines.Job? = null
+
+    /** Hides the review sheet; the review itself stays until [clearReview]. */
+    fun hideReview() { _openReview.value = null }
+
+    /** Stops a running import; nothing is saved. */
+    fun cancelImport() {
+        importJob?.cancel()
+    }
 
     fun createPlaylist(name: String) {
         viewModelScope.launch {
@@ -70,6 +109,8 @@ class PlaylistsViewModel(
     fun deletePlaylist(id: Long, name: String) {
         viewModelScope.launch {
             libraryRepository.deletePlaylist(id)
+            reviews?.remove(id)
+            sources?.forget(id)
             ToastController.show("Playlist \"$name\" deleted")
         }
     }
@@ -77,7 +118,7 @@ class PlaylistsViewModel(
     /** Multi-select: deletes every playlist in [playlists], one toast. */
     fun deletePlaylists(playlists: List<Playlist>) {
         viewModelScope.launch {
-            playlists.forEach { libraryRepository.deletePlaylist(it.id) }
+            playlists.forEach { libraryRepository.deletePlaylist(it.id); reviews?.remove(it.id); sources?.forget(it.id) }
             ToastController.show(if (playlists.size == 1) "Playlist \"${playlists[0].name}\" deleted" else "${playlists.size} playlists deleted")
         }
     }
@@ -130,12 +171,19 @@ class PlaylistsViewModel(
      * reports 0 tracks imported rather than claiming success either way.
      */
     fun importPlaylist(url: String) {
-        viewModelScope.launch {
+        if (_isImporting.value) return
+        if (com.whiplash.music.data.spotify.SpotifyLink.looksLikeSpotify(url) && spotifyImporter != null) {
+            importFromSpotify(url, spotifyImporter)
+            return
+        }
+        importJob = viewModelScope.launch {
             _isImporting.value = true
+            _importStatus.value = ImportStatus(ImportSource.YOUTUBE, name = null, done = 0, total = 0)
             try {
                 val imported = youtubeSearchRepository.importPlaylist(url)
                 val playlistName = imported.name.ifBlank { "Imported playlist" }
                 val playlistId = libraryRepository.createPlaylist(playlistName)
+                sources?.record(playlistId, url)
                 imported.tracks.forEach { track -> libraryRepository.addToPlaylist(playlistId, track) }
                 ToastController.show(
                     if (imported.tracks.isEmpty()) {
@@ -144,11 +192,113 @@ class PlaylistsViewModel(
                         "Imported \"$playlistName\" (${imported.tracks.size} songs)"
                     },
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                ToastController.show("Import cancelled")
+                throw e
             } catch (e: Exception) {
                 ToastController.show("Couldn't import that playlist link")
             } finally {
                 _isImporting.value = false
+                _importStatus.value = null
+                importJob = null
             }
         }
     }
+
+    /**
+     * Imports a public Spotify playlist or album: reads its songs, finds each
+     * on YouTube Music ([com.whiplash.music.data.spotify.SpotifyImporter]),
+     * and saves the ones found as a normal playlist in Spotify's order. The
+     * playlist is only created once there is something to put in it.
+     */
+    private fun importFromSpotify(link: String, importer: com.whiplash.music.data.spotify.SpotifyImporter) {
+        importJob = viewModelScope.launch {
+            _isImporting.value = true
+            _importStatus.value = ImportStatus(ImportSource.SPOTIFY, name = null, done = 0, total = 0)
+            try {
+                val result = importer.import(link) { p ->
+                    if (p is com.whiplash.music.data.spotify.SpotifyImportProgress.Matching) {
+                        _importStatus.value = ImportStatus(ImportSource.SPOTIFY, p.name, p.done, p.total)
+                    }
+                }
+                val collection = result.collection
+                val name = collection.name
+                when {
+                    collection.tracks.isEmpty() -> ToastController.show("\"$name\" has no songs to import")
+                    result.matched.isEmpty() -> ToastController.show("Couldn't find any of these songs on YouTube Music")
+                    else -> {
+                        val playlistId = libraryRepository.createPlaylist(name)
+                        sources?.record(playlistId, link)
+                        // Inserted on their own so leaving the screen can't stop it half-saved.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            result.matched.forEach { libraryRepository.addToPlaylist(playlistId, it) }
+                        }
+                        if (result.unmatched.isEmpty() && !collection.isPartial) {
+                            ToastController.show("Imported \"$name\" (${songs(result.matched.size)})")
+                        } else {
+                            reviews?.put(SpotifyImportReport(
+                                playlistId = playlistId,
+                                playlistName = name,
+                                // An album's songs share one cover; a grid of it four times says nothing.
+                                covers = result.matched.mapNotNull { it.artworkUri }.distinct()
+                                    .take(if (collection.kind == com.whiplash.music.data.spotify.SpotifyLink.Kind.ALBUM) 1 else 4),
+                                imported = result.matched.size,
+                                read = collection.tracks.size,
+                                unmatched = result.unmatched.mapIndexed { i, t ->
+                                    UnmatchedSong(t.title, t.artistLine, result.alternatives.getOrNull(i).orEmpty().map { a -> SuggestedSong(a.track, a.difference.label) })
+                                },
+                                onlyFirst = if (collection.isPartial) collection.tracks.size else null,
+                            ))
+                            _openReview.value = playlistId
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                ToastController.show("Import cancelled")
+                throw e
+            } catch (e: com.whiplash.music.data.spotify.SpotifyNotFoundException) {
+                ToastController.show("That Spotify playlist is private or no longer exists")
+            } catch (e: IllegalArgumentException) {
+                ToastController.show("Paste a link to a Spotify playlist or album")
+            } catch (e: Exception) {
+                android.util.Log.w("PlaylistsViewModel", "Spotify import failed: ${e.javaClass.simpleName}")
+                ToastController.show(e.toUserFacingMessage("Couldn't import that Spotify link. Try again in a moment."))
+            } finally {
+                _isImporting.value = false
+                _importStatus.value = null
+                importJob = null
+            }
+        }
+    }
+
+    private fun songs(n: Int) = if (n == 1) "1 song" else "$n songs"
+
+    /** Adds a suggested song in place of one that had no exact match. */
+    fun addSuggestion(playlistId: Long, song: UnmatchedSong, suggestion: SuggestedSong) {
+        val store = reviews ?: return
+        viewModelScope.launch {
+            val added = store.addSuggestion(playlistId, song, suggestion)
+            ToastController.show(if (added) "Added \"${suggestion.track.title}\"" else "Already in this playlist")
+        }
+    }
+
+    /** Adds the best suggestion for every song still missing one. */
+    fun addAllSuggestions(playlistId: Long) {
+        val store = reviews ?: return
+        viewModelScope.launch {
+            val n = store.addAllSuggestions(playlistId)
+            ToastController.show(if (n == 1) "Added 1 song" else "Added $n songs")
+        }
+    }
+
+    /** The listener is finished with this review; it won't be offered again. */
+    fun clearReview(playlistId: Long) {
+        reviews?.remove(playlistId)
+        if (_openReview.value == playlistId) _openReview.value = null
+    }
 }
+
+enum class ImportSource { SPOTIFY, YOUTUBE }
+
+/** A running import: [name] once the playlist has been read, and songs matched so far ([total] 0 while reading). */
+data class ImportStatus(val source: ImportSource, val name: String?, val done: Int, val total: Int)

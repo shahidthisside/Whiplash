@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Shahid Ansari. All rights reserved.
+  Proprietary software. Copying, modification, rebuilding or redistribution
+  is not permitted without written permission. See LICENSE.
+
+  Official YouTube Music logo, unchanged, from theSVG Color via the Iconify API.
+  theSVG: MIT License, Copyright (c) 2025 thesvg.org (https://github.com/glincker/thesvg).
+  The logo is a trademark of its owner and is shown only to say where a link comes from.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24.0dp"
+    android:height="24dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#FFFF0000" android:pathData="M8.0,96.0a88.0,88.0 0,1 1,176.0,0a88.0,88.0 0,1 1,-176.0,0Z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M96 50.32c25.19 0 45.68 20.49 45.68 45.68S121.19 141.68 96 141.68S50.32 121.19 50.32 96S70.81 50.32 96 50.32m0-6.4c-28.76 0-52.08 23.32-52.08 52.08S67.24 148.08 96 148.08s52.08-23.32 52.08-52.08S124.76 43.92 96 43.92"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="m79 122l45-26l-45-26z"/>
+</vector>

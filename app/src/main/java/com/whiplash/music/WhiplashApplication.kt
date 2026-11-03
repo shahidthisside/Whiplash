@@ -157,6 +157,28 @@ class WhiplashApplication : Application() {
 
     val lrcLibProvider: LrcLibProvider by lazy { LrcLibProvider(okHttpClient) }
 
+    /** The link each imported playlist came from (for sharing, and to spot repeat imports). */
+    val playlistSourceStore: com.whiplash.music.data.repository.PlaylistSourceStore by lazy {
+        com.whiplash.music.data.repository.PlaylistSourceStore(getSharedPreferences("playlist_sources", MODE_PRIVATE))
+    }
+
+    /** Songs a Spotify import couldn't match exactly, with alternatives, kept until reviewed. */
+    val importReviewStore: com.whiplash.music.data.spotify.ImportReviewStore by lazy {
+        com.whiplash.music.data.spotify.ImportReviewStore(java.io.File(filesDir, "import_reviews.json")) { id, track ->
+            libraryRepository.addToPlaylist(id, track)
+        }
+    }
+
+    /** Spotify playlist and album links, read without an account and matched to YouTube Music. */
+    val spotifyImporter: com.whiplash.music.data.spotify.SpotifyImporter by lazy {
+        com.whiplash.music.data.spotify.SpotifyImporter(
+            reader = com.whiplash.music.data.spotify.SpotifyReader(com.whiplash.music.data.spotify.OkHttpSpotifyHttp(okHttpClient)),
+            searchSongs = { q -> innerTube.searchSongs(q).map { com.whiplash.music.data.spotify.MatchCandidate(it.track, it.kind) } },
+            fallbackSearch = { q -> youtubeSearchProvider.search(q).map { com.whiplash.music.data.spotify.MatchCandidate(it) } },
+            searchVideos = { q -> innerTube.searchVideos(q).map { com.whiplash.music.data.spotify.MatchCandidate(it.track, it.kind) } },
+        )
+    }
+
     /** Lyrics providers in fallback order, with health tracking (Settings → Lyrics source). */
     val lyricsProviderChain: com.whiplash.music.data.lyrics.LyricsProviderChain by lazy {
         com.whiplash.music.data.lyrics.LyricsProviderChain(
