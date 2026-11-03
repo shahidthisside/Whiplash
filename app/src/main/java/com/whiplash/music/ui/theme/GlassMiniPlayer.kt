@@ -3,6 +3,7 @@
 // is not permitted without written permission. See LICENSE.
 package com.whiplash.music.ui.theme
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
@@ -34,16 +36,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Persistent mini-player (section 47): artwork, title, artist,
- * previous/play-pause/next transport controls, thin progress indicator,
- * and a tap target to expand into the full player.
+ * Persistent mini-player (section 47): artwork, title, artist, and
+ * previous/play-pause/next. The song's progress is a ring around the
+ * play button. Tap to open the full player; swipe to skip.
  * Fully opaque (not translucent) — it always sits directly above list
  * content, and a translucent chrome there reads as a rendering bug (list
  * items visible through it) rather than a premium glass effect.
@@ -68,7 +77,7 @@ fun GlassMiniPlayer(
      */
     containerColor: androidx.compose.ui.graphics.Color? = null,
 ) {
-    val shape = RoundedCornerShape(WhiplashRadius.large)
+    val shape = RoundedCornerShape(24.dp)
     val haptic = LocalHapticFeedback.current
     var dragAccumulatedPx by remember { mutableFloatStateOf(0f) }
 
@@ -124,19 +133,23 @@ fun GlassMiniPlayer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(GlassTokens.spaceSm),
+                .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassArtworkThumbnail(artworkUri = artworkUri)
+            GlassArtworkThumbnail(artworkUri = artworkUri, size = 48.dp, shape = RoundedCornerShape(14.dp))
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = GlassTokens.spaceSm),
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(shadow = glassTextShadow()),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        shadow = glassTextShadow(),
+                    ),
                     color = WhiplashColors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -150,90 +163,90 @@ fun GlassMiniPlayer(
                 )
             }
 
-            // Transport cluster: previous / play-pause / next. Flat
-            // PlainIconButton for previous/next (matching the minimal,
-            // no-background inline convention already established for
-            // secondary controls elsewhere, e.g. per-row 3-dot menus) so
-            // the filled play/pause button remains the single visual
-            // emphasis point in this compact row. Explicit spacedBy since
-            // this is now 3 adjacent interactive controls in a Row.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceXs),
-            ) {
-                PlainIconButton(
-                    contentDescription = "Previous",
-                    onClick = onPrevious,
-                    size = 48.dp,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipPrevious,
-                        contentDescription = null,
-                        tint = WhiplashColors.textPrimary,
-                    )
-                }
-
-                if (isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 2.dp,
-                        color = WhiplashColors.accent,
-                    )
-                } else {
-                    GlassIconButton(
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        onClick = {
-                            // Section 57: subtle haptic on play/pause.
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePlayPause()
-                        },
-                        size = 48.dp,
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = WhiplashColors.textPrimary,
-                        )
-                    }
-                }
-
-                PlainIconButton(
-                    contentDescription = "Next",
-                    onClick = onNext,
-                    size = 48.dp,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipNext,
-                        contentDescription = null,
-                        tint = WhiplashColors.textPrimary,
-                    )
-                }
+            // Previous and next stay as buttons (swiping is only a shortcut).
+            PlainIconButton(contentDescription = "Previous", onClick = onPrevious, size = 48.dp) {
+                Icon(
+                    imageVector = Icons.Filled.SkipPrevious,
+                    contentDescription = null,
+                    tint = WhiplashColors.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            MiniPlayButton(
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                progressFraction = progressFraction,
+                onClick = {
+                    // Section 57: subtle haptic on play/pause.
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePlayPause()
+                },
+            )
+            PlainIconButton(contentDescription = "Next", onClick = onNext, size = 48.dp) {
+                Icon(
+                    imageVector = Icons.Filled.SkipNext,
+                    contentDescription = null,
+                    tint = WhiplashColors.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
+    }
+}
 
-        // Progress indicator (section 47). Inset with horizontal margin and
-        // fully rounded ends rather than a flush, square-cornered 2dp strip
-        // along the exact bottom edge — the previous version read as a
-        // stray border line rather than an intentional progress bar,
-        // especially since its track color (glassBorder, ~12% alpha) is
-        // barely distinguishable from a hairline border at that thickness.
-        // A slightly thicker rounded pill with a clearly visible track
-        // color reads unambiguously as "this is a progress indicator."
+/**
+ * Play/pause as a solid disc in the theme's accent, with the song's
+ * progress drawn as a ring around it. While a song loads, the ring spins.
+ */
+@Composable
+private fun MiniPlayButton(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    progressFraction: Float,
+    onClick: () -> Unit,
+) {
+    val onGlass = LocalGlassBackdrop.current != null
+    val track = WhiplashColors.surfaceElevated
+    val ring = WhiplashColors.accent
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (isPlaying) "Pause" else "Play" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isBuffering) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(44.dp),
+                strokeWidth = 2.5.dp,
+                color = ring,
+                trackColor = track,
+            )
+        } else {
+            Canvas(Modifier.size(44.dp)) {
+                val stroke = 2.5.dp.toPx()
+                val inset = stroke / 2
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+                drawArc(
+                    ring, -90f, 360f * progressFraction.coerceIn(0f, 1f), false,
+                    Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = GlassTokens.spaceMd)
-                .padding(bottom = GlassTokens.spaceSm)
-                .height(3.dp)
-                .clip(RoundedCornerShape(WhiplashRadius.pill))
-                .background(WhiplashColors.surfaceElevated),
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (onGlass) WhiplashColors.surfaceElevated else WhiplashColors.accent),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(WhiplashRadius.pill))
-                    .background(WhiplashColors.accent),
+            Icon(
+                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = if (onGlass) WhiplashColors.textPrimary else WhiplashColors.onAccent,
+                modifier = Modifier.size(22.dp),
             )
         }
     }
