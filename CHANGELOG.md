@@ -20,6 +20,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - a YouTube link that plays the songs for anyone, no app needed (the first 50 songs);
   - the song list, with a YouTube Music link for each song;
   - the original Spotify or YouTube link, for imported playlists.
+- **Covers for songs without art.** A song on your phone with no cover gets a generated one: a soft colour gradient with a music note, the same for that song in lists, the player, its colours, and on the lock screen. It's drawn as the screen draws, with no waiting. A streamed song whose thumbnail can't load offline gets one too.
+  - Settings › Appearance › Covers for songs without art: Vivid, Pastel, Moody or Plain, Shuffle colours for a new set, and Reset.
+
+### Fixed
+- Songs on your phone:
+  - Ogg, Opus and other files played with no length (0:00) and couldn't be seeked. They're now read directly from the phone instead of through the streaming path.
+  - Every song in the same folder showed the first song's cover. Each song now shows its own.
+  - In Favorites, History, playlists and Speed dial they always showed a blank tile.
+  - Songs MediaStore lists with no duration now get one from the file.
+  - "<unknown>" artists show as "Unknown artist".
+  - Playing them no longer fills the audio cache meant for streamed songs.
 
 ## [1.1.0] - 2026-10-04
 
