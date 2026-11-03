@@ -4,6 +4,23 @@ All notable changes to Whiplash are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Import from Spotify.** Paste a link to a public Spotify playlist or album, or a `spotify.link` share link, in Playlists › Import. No Spotify account is needed. Each song is found on YouTube Music by its name and artists and saved as a normal playlist in Spotify's order.
+  - Playlists longer than 100 songs come over in full.
+  - Live, remix, acoustic, slowed and other versions are only matched to the same version, and a song by a different artist with the same name is never used.
+  - A song that is only on YouTube Music as the artist's official video is still found.
+  - Progress shows while songs are matched, and the import can be cancelled.
+  - Afterwards, a summary lists the songs with no exact match. Each one shows up to three of the closest songs on YouTube Music, marked as a different version or a different artist, which you can add with one tap, or all at once. The list can also be copied.
+  - Closing the summary keeps it. A banner on Playlists and on the playlist's page opens it again until you dismiss it.
+- A new import sheet with the Spotify, YouTube Music and YouTube logos. It recognises the pasted link, fills in a link already on the clipboard, and says straight away whether the link can be imported.
+  - A link that was already imported isn't filled in from the clipboard again. Pasting it says which playlist it became, and Import again makes a copy.
+- **Share a playlist** from its page or its long-press menu:
+  - a YouTube link that plays the songs for anyone, no app needed (the first 50 songs);
+  - the song list, with a YouTube Music link for each song;
+  - the original Spotify or YouTube link, for imported playlists.
+
 ## [1.1.0] - 2026-10-04
 
 The biggest update so far. Whiplash is now proprietary software (see License below).

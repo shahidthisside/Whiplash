@@ -129,7 +129,7 @@ The full list is in the [changelog](CHANGELOG.md).
   - custom covers (photo crop)
   - pinning
   - grid or list view
-  - import from a YouTube or YouTube Music link
+  - import from a Spotify, YouTube or YouTube Music link, with no Spotify account needed
 - Favorites, including adding or removing a whole album or playlist.
 - Multi-select across song, album and playlist lists.
 
@@ -241,7 +241,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 | Lyrics | LRCLIB, lyrics.ovh |
 | Sync | Google Drive (Google Play services sign-in) |
 | Performance | Baseline profile |
-| Tests | 280 unit tests (JUnit) |
+| Tests | 333 unit tests (JUnit) |
 
 **Minimum SDK:** 26 (Android 8.0) · **Target SDK:** 36
 
@@ -258,7 +258,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 
 ## Disclaimer
 
-Whiplash accesses publicly available YouTube and YouTube Music content and is intended for personal use. It is not affiliated with, endorsed by or sponsored by YouTube, Google, LRCLIB or lyrics.ovh. Users are responsible for following YouTube's Terms of Service where they live.
+Whiplash accesses publicly available YouTube and YouTube Music content and is intended for personal use. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify, LRCLIB or lyrics.ovh. Spotify, YouTube and YouTube Music logos are trademarks of their owners and are shown only to say where an imported link comes from. Users are responsible for following YouTube's Terms of Service where they live.
 
 ---
 
