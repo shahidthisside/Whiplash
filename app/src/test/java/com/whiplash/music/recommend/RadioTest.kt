@@ -190,6 +190,36 @@ class RadioEngineTest {
         assertEquals(queue.size, queue.map { it.id }.toSet().size)
     }
 
+    @Test fun aFailedFetchDoesNotEndTheRadio() = runBlocking {
+        val songs = (1..12).map { t("n$it", "Song $it end", "Artist ${it % 6}", 150_000L + it * 7_000L) }
+        var offline = true
+        val e = RadioEngine(
+            fetchRadio = { _, _ -> if (offline) throw java.io.IOException("offline") else RadioPage(songs, null) },
+            fetchRelated = { emptyList() },
+            isMusic = { true },
+            feedback = FakeFeedback(),
+        )
+        val s = e.sessionFor(seed)
+        assertTrue(e.nextBatch(s, listOf(seed), 5).isEmpty())
+        // Back online: the same radio carries on.
+        offline = false
+        assertEquals(5, e.nextBatch(s, listOf(seed), 5).size)
+    }
+
+    @Test fun aRadioThatKeepsFailingFallsBackToRelated() = runBlocking {
+        val related = (1..8).map { t("r$it", "Related $it", "Artist ${it % 4}") }
+        val e = RadioEngine(
+            fetchRadio = { _, _ -> throw java.io.IOException("gone") },
+            fetchRelated = { related },
+            isMusic = { true },
+            feedback = FakeFeedback(),
+        )
+        val s = e.sessionFor(seed)
+        val got = (1..4).flatMap { e.nextBatch(s, listOf(seed), 3) }
+        assertTrue(got.isNotEmpty())
+        assertTrue(got.all { it.id.startsWith("r") })
+    }
+
     @Test fun engineLoosensAfterFinishesAndTightensAfterSkips() = runBlocking {
         val loved = (1..12).map { t("l$it", "Loved $it", "Loved Artist") }
         val others = (1..12).map { t("o$it", "Other $it", "Other $it") }

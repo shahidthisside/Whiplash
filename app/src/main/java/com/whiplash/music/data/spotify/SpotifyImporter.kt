@@ -55,7 +55,11 @@ class SpotifyImporter(
     private val parallelism: Int = PARALLEL_SEARCHES,
 ) {
 
-    suspend fun import(link: String, onProgress: (SpotifyImportProgress) -> Unit = {}): SpotifyImportResult {
+    // Parsing and matching hundreds of songs is CPU work; keep it off the main thread.
+    suspend fun import(link: String, onProgress: (SpotifyImportProgress) -> Unit = {}): SpotifyImportResult =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { importOnWorker(link, onProgress) }
+
+    private suspend fun importOnWorker(link: String, onProgress: (SpotifyImportProgress) -> Unit): SpotifyImportResult {
         onProgress(SpotifyImportProgress.Reading)
         val collection = reader.read(link)
         if (collection.tracks.isEmpty()) return SpotifyImportResult(collection, emptyList(), emptyList())

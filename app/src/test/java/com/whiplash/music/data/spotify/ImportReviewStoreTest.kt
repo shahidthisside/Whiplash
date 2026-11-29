@@ -62,4 +62,10 @@ class ImportReviewStoreTest {
         settle()
         assertTrue(store.reviews.value.isEmpty())
     }
+
+    @Test fun `one damaged review doesn't lose the others`() {
+        val good = ImportReviewStore.encode(mapOf(7L to report()))
+        val mixed = good.removeSuffix("]") + """,{"playlistId":9}]"""
+        assertEquals(setOf(7L), ImportReviewStore.decode(mixed).keys)
+    }
 }

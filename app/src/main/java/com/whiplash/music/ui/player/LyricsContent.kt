@@ -186,6 +186,10 @@ private fun rememberSmoothedPositionMs(positionMs: Long, isPlaying: Boolean): Lo
 
     LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect
+        // Restart the clock from here: while paused it stood still, and the
+        // pause's length must not be added on resume.
+        lastTickWallClock = System.currentTimeMillis()
+        lastTickPositionMs = smoothedMs
         while (true) {
             withFrameMillis {
                 val elapsed = System.currentTimeMillis() - lastTickWallClock

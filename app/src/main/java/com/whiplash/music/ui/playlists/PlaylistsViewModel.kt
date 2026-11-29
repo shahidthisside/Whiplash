@@ -182,9 +182,12 @@ class PlaylistsViewModel(
             try {
                 val imported = youtubeSearchRepository.importPlaylist(url)
                 val playlistName = imported.name.ifBlank { "Imported playlist" }
-                val playlistId = libraryRepository.createPlaylist(playlistName)
-                sources?.record(playlistId, url)
-                imported.tracks.forEach { track -> libraryRepository.addToPlaylist(playlistId, track) }
+                // Saved in one go so a cancel at this point can't leave a half playlist.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    val playlistId = libraryRepository.createPlaylist(playlistName)
+                    sources?.record(playlistId, url)
+                    imported.tracks.forEach { track -> libraryRepository.addToPlaylist(playlistId, track) }
+                }
                 ToastController.show(
                     if (imported.tracks.isEmpty()) {
                         "Imported \"$playlistName\" but couldn't match any tracks"
@@ -227,11 +230,13 @@ class PlaylistsViewModel(
                     collection.tracks.isEmpty() -> ToastController.show("\"$name\" has no songs to import")
                     result.matched.isEmpty() -> ToastController.show("Couldn't find any of these songs on YouTube Music")
                     else -> {
-                        val playlistId = libraryRepository.createPlaylist(name)
-                        sources?.record(playlistId, link)
-                        // Inserted on their own so leaving the screen can't stop it half-saved.
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                            result.matched.forEach { libraryRepository.addToPlaylist(playlistId, it) }
+                        // Created and filled in one go so leaving the screen can't
+                        // leave an empty or half-saved playlist.
+                        val playlistId = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            libraryRepository.createPlaylist(name).also { id ->
+                                sources?.record(id, link)
+                                result.matched.forEach { libraryRepository.addToPlaylist(id, it) }
+                            }
                         }
                         if (result.unmatched.isEmpty() && !collection.isPartial) {
                             ToastController.show("Imported \"$name\" (${songs(result.matched.size)})")

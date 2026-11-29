@@ -31,6 +31,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Songs MediaStore lists with no duration now get one from the file.
   - "<unknown>" artists show as "Unknown artist".
   - Playing them no longer fills the audio cache meant for streamed songs.
+  - If the phone's music list couldn't be read, the library was emptied. It now keeps the songs it had.
+  - After you allow access to music in Android settings, the library refreshes when you come back.
+  - A cover that failed to load once no longer stays blank until the app restarts.
+- Playback:
+  - The app could crash when it couldn't connect to the player after being closed in the background. It now tries again.
+  - With no internet, tapping a song took about 75 seconds to show an error. It now takes about 15.
+  - Autoplay stopped for good after one network error. It now tries again, and after three failures uses another source.
+  - Getting a fresh stream link could hang. It now gives up after 30 seconds.
+  - If the sleep timer's fade was interrupted, the volume stayed low.
+  - Seeking in a song played from the audio cache could fail.
+  - A broken YouTube link no longer makes the app switch stream source for every song.
+- Queue:
+  - A dragged song sometimes landed one place away from where it was dropped.
+  - A menu opened on a queued song could move to the playing song when the song changed.
+  - The playing song could be removed or moved from the queue.
+- Lyrics:
+  - Lyrics drifted out of time after the app was in the background.
+  - When LRCLIB was busy, a song was saved as having no lyrics. It now tries again later.
+  - Word-by-word highlighting ended words too early on some lines.
+- The seek bar could stay stuck after the song changed while dragging.
+- Google Drive sync:
+  - A sync could reset your onboarding languages, genres and artists.
+  - Changes made just after a sync were sometimes not uploaded.
+  - Two phones signing in at the same time could each keep their own sync file. The newer file is now removed.
+  - Playlist edits made on two phones are merged field by field, and the phone that reordered a playlist sets its order.
+  - Replay counts and the dates songs were liked or pinned are merged correctly.
+  - Sync no longer pauses when switching between Wi-Fi and mobile data.
+- Backup and restore:
+  - A full restore now checks the backup before using it, so a damaged or newer backup can't break your library.
+  - Restoring the same backup twice no longer duplicates playlists and history.
+  - Downloaded songs are left out of Android's cloud backup.
+  - A copy of the database is kept before each database upgrade.
+- Downloads:
+  - Cancelling and restarting a download quickly could break it, or mark a cancelled song as downloaded.
+  - Tags in downloaded files now follow the MP4 format exactly, so other players read them.
+- Import:
+  - Long Spotify playlists could stop part way.
+  - Matching no longer runs on the main thread, so the app doesn't stutter during an import.
+  - Leaving the screen during an import could leave an empty playlist.
+  - Leaving search or an import now stops its network requests straight away.
+  - The list of songs to review after an import could lose entries when the app started.
+- Reset recommendations could bring back some of what it had forgotten.
+- YouTube Music search recovers by itself after a failed version lookup.
 
 ## [1.1.0] - 2026-10-04
 

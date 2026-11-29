@@ -166,11 +166,14 @@ object Mp4Tagger {
     /** A complete `meta` box: an 8-byte box header, then a 4-byte version/flags field (all zero — no handler-specific data needed for this minimal case), then a single `hdlr` box (required by the spec for players to recognize this as iTunes-style metadata) and the `ilst` itself. */
     private fun buildMeta(ilst: ByteArray): ByteArray {
         val hdlrContent = ByteArrayOutputStream().apply {
+            // Laid out as the spec and iTunes write it; stricter readers skip
+            // the tags when "mdir" isn't in the handler-type slot.
             write(ByteArray(4)) // version + flags
-            write("mdir".toByteArray(Charsets.US_ASCII)) // predefined
-            write("appl".toByteArray(Charsets.US_ASCII)) // handler type: iTunes metadata
-            write(ByteArray(12)) // reserved
-            write(0) // empty component name (pascal-style length-prefixed string)
+            write(ByteArray(4)) // pre_defined
+            write("mdir".toByteArray(Charsets.US_ASCII)) // handler type: iTunes metadata
+            write("appl".toByteArray(Charsets.US_ASCII)) // reserved[0]: vendor, as iTunes writes it
+            write(ByteArray(8)) // reserved[1..2]
+            write(0) // empty name
         }.toByteArray()
         val hdlr = buildBox("hdlr", hdlrContent)
         val metaContent = ByteArrayOutputStream().apply {

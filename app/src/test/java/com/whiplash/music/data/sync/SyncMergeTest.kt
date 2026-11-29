@@ -88,12 +88,22 @@ class SyncMergeTest {
     }
 
     @Test
-    fun `replay tallies changed on both sides keep the higher counts`() {
+    fun `replay tallies changed on both sides add both sides' new plays`() {
         val row = SyncReplay("t", "a", plays = 2, listenedMs = 100)
         val base = SyncSnapshot(replay = mapOf("2026-09|a" to row))
         val local = SyncSnapshot(replay = mapOf("2026-09|a" to row.copy(plays = 5, listenedMs = 400)))
         val remote = SyncSnapshot(replay = mapOf("2026-09|a" to row.copy(plays = 3, listenedMs = 900)))
         val merged = SyncMerge.merge(base, local, remote).replay.getValue("2026-09|a")
+        // 2 in common, +3 on this phone, +1 on the other.
+        assertEquals(6, merged.plays)
+        assertEquals(1200L, merged.listenedMs) // 100 + 300 + 800
+    }
+
+    @Test
+    fun `replay tallies with no common base keep the higher counts`() {
+        val local = SyncSnapshot(replay = mapOf("2026-09|a" to SyncReplay("t", "a", plays = 5, listenedMs = 400)))
+        val remote = SyncSnapshot(replay = mapOf("2026-09|a" to SyncReplay("t", "a", plays = 3, listenedMs = 900)))
+        val merged = SyncMerge.merge(null, local, remote).replay.getValue("2026-09|a")
         assertEquals(5, merged.plays)
         assertEquals(900L, merged.listenedMs)
     }
@@ -144,5 +154,24 @@ class SyncMergeTest {
         val local = SyncSnapshot(history = mapOf("x@1" to 1L))
         val remote = SyncSnapshot(history = mapOf("y@2" to 2L))
         assertEquals(setOf("x@1", "y@2"), SyncMerge.merge(base, local, remote).history.keys)
+    }
+
+    @Test
+    fun `a reorder on the other phone is kept when this phone only added a song`() {
+        val base = playlist("Mix", 10, 10, "a", "b", "c")
+        val local = playlist("Mix", 10, 30, "a", "b", "c", "d") // added d
+        val remote = playlist("Mix", 10, 20, "c", "b", "a") // reordered
+        val merged = SyncMerge.mergePlaylist(base, local, remote)
+        assertEquals(listOf("c", "b", "a", "d"), merged.tracks.map { it.id })
+    }
+
+    @Test
+    fun `a rename isn't lost to the other phone's newer clock`() {
+        val base = playlist("Mix", 10, 10, "a")
+        val local = playlist("Road trip", 10, 11, "a") // renamed, clock behind
+        val remote = playlist("Mix", 10, 99, "a", "b") // only added a song
+        val merged = SyncMerge.mergePlaylist(base, local, remote)
+        assertEquals("Road trip", merged.name)
+        assertEquals(listOf("a", "b"), merged.tracks.map { it.id })
     }
 }

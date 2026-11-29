@@ -29,6 +29,10 @@ interface FavoriteDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addAll(favorites: List<FavoriteEntity>)
 
+    /** Sets when [trackId] was favorited, on whichever online row it has. */
+    @Query("UPDATE favorites SET addedAtEpochMs = :at WHERE trackId = :trackId AND source IN ('YOUTUBE', 'DOWNLOAD')")
+    suspend fun setAddedAt(trackId: String, at: Long)
+
     @Query("DELETE FROM favorites")
     suspend fun clearAll()
 

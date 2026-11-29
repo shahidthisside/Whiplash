@@ -54,6 +54,14 @@ class LrcLibProvider(
             }
         }
 
+    /**
+     * Rate-limited or a server fault says nothing about whether the song has
+     * lyrics; reported as an error so it isn't remembered as "no lyrics".
+     */
+    private fun throwIfServerTrouble(code: Int) {
+        if (code == 429 || code >= 500) throw IOException("LRCLIB: HTTP $code")
+    }
+
     /** `/api/get` — an exact title+artist(+duration) lookup, LRCLIB's most accurate match mode. */
     private fun fetchByExactMatch(title: String, artist: String, durationMs: Long): LyricsResult? {
         val urlBuilder = StringBuilder(BASE_URL)
@@ -68,6 +76,7 @@ class LrcLibProvider(
             return null
         }
         val body = response.use { it.body?.string() } ?: return null
+        throwIfServerTrouble(response.code)
         if (!response.isSuccessful) return null
         return parseTrackJson(JSONObject(body))
     }
@@ -98,6 +107,7 @@ class LrcLibProvider(
         val url = "$BASE_URL/api/search?track_name=${encode(title)}&artist_name=${encode(artist)}"
         val response = execute(url)
         val body = response.use { it.body?.string() } ?: return null
+        throwIfServerTrouble(response.code)
         if (!response.isSuccessful) return null
         val array = JSONArray(body)
         if (array.length() == 0) return null

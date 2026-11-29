@@ -113,6 +113,16 @@ fun LocalLibraryScreen(
     LaunchedEffect(hasPermission) {
         if (hasPermission) viewModel.onPermissionResult(true)
     }
+    // Access granted (or taken away) in the system settings while the app
+    // was in the background: pick it up on return.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val granted = LocalMediaPermission.isGranted(context)
+        if (granted != hasPermission) {
+            hasPermission = granted
+            if (granted) permissionPermanentlyDenied = false
+        }
+        onPauseOrDispose { }
+    }
 
     // Real, reported bug: the MediaStore permission prompt used to replace
     // this entire screen (search bar, tab row, and every tab including

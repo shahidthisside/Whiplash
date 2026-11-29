@@ -102,7 +102,9 @@ object LrcParser {
     /** A word without an explicit end runs until the next line starts (or +1s for the final line). */
     private fun closeWordEnds(lines: List<LyricLine>): List<LyricLine> = lines.mapIndexed { i, line ->
         if (line.words.isEmpty() || line.words.last().endMs != null) return@mapIndexed line
-        val nextStart = lines.getOrNull(i + 1)?.timestampMs
+        // The next line that actually starts later: two lines can share a
+        // timestamp (a duet), and ending on that would give the last word no time.
+        val nextStart = lines.asSequence().drop(i + 1).map { it.timestampMs }.firstOrNull { it > line.timestampMs }
         val last = line.words.last()
         val end = (nextStart ?: (last.startMs + FINAL_WORD_MS)).coerceAtLeast(last.startMs)
         line.copy(words = line.words.dropLast(1) + last.copy(endMs = end))

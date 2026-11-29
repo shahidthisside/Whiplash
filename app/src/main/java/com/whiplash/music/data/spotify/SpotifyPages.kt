@@ -38,6 +38,8 @@ internal data class EmbedPage(
     val tracks: List<SpotifyTrack>,
     /** Anonymous web-player token the page hands out; lets the rest of a long playlist be read. */
     val token: String?,
+    /** Rows on the page before episodes and blank rows were dropped; what paging must count. */
+    val rawCount: Int = tracks.size,
 )
 
 /** One page of the web player's `fetchPlaylist` query. */
@@ -71,7 +73,8 @@ internal object SpotifyPages {
         val entity = state?.optJSONObject("data")?.optJSONObject("entity")
             ?: throw SpotifyNotFoundException("Spotify page has no playlist or album")
         val kind = if (entity.optString("type") == "album") SpotifyLink.Kind.ALBUM else SpotifyLink.Kind.PLAYLIST
-        val tracks = entity.optJSONArray("trackList").objects().mapNotNull { row ->
+        val rows = entity.optJSONArray("trackList").objects()
+        val tracks = rows.mapNotNull { row ->
             if (row.optString("entityType", "track") != "track") return@mapNotNull null
             val title = row.optString("title").trim()
             if (title.isEmpty()) return@mapNotNull null
@@ -79,7 +82,7 @@ internal object SpotifyPages {
         }
         val name = entity.optString("name").ifBlank { entity.optString("title") }.trim()
         val token = state.optJSONObject("settings")?.optJSONObject("session")?.optString("accessToken")?.ifBlank { null }
-        return EmbedPage(name, kind, tracks, token)
+        return EmbedPage(name, kind, tracks, token, rawCount = rows.size)
     }
 
     fun parsePlaylistPage(json: String): PlaylistPage {

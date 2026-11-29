@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Shahid Ansari. All rights reserved.
+  Proprietary software. Copying, modification, rebuilding or redistribution
+  is not permitted without written permission. See LICENSE.
+-->
+<!-- Android Auto Backup (Android 11 and older). Downloaded songs are left
+     out: they're too big for the 25 MB limit, so only some would come back,
+     and Whiplash can download them again. -->
+<full-backup-content>
+    <exclude domain="file" path="downloads/" />
+</full-backup-content>

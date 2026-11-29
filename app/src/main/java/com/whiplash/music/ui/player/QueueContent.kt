@@ -151,7 +151,7 @@ fun QueueContent(
 
     val entries = remember(queue, autoplayIds) { buildQueueEntries(queue, autoplayIds) }
     val playing = entries.getOrNull(currentIndex)
-    val played = if (currentIndex > 0) entries.subList(0, currentIndex) else emptyList()
+    val played = if (currentIndex > 0) entries.subList(0, currentIndex.coerceAtMost(entries.size)) else emptyList()
     val upcomingFromQueue = if (currentIndex >= 0) entries.drop(currentIndex + 1) else entries
 
     // Local order while a drag is in progress (and until the queue catches up).
@@ -200,9 +200,22 @@ fun QueueContent(
         val key = reorder.draggingKey ?: return
         reorder.stop()
         val from = indexOfKey(key)
-        val position = latestUpcoming.indexOfFirst { it.key == key }
-        val to = latestCurrent + 1 + position
-        if (from == null || position < 0 || from == to) localOrder = null else onMove(from, to)
+        val order = localOrder ?: latestUpcoming
+        val position = order.indexOfFirst { it.key == key }
+        // The dragged song started playing meanwhile: nothing to move.
+        if (from == null || position < 0 || from <= latestCurrent) {
+            localOrder = null
+            return
+        }
+        // Placed after the song now above it, by that song's real place in
+        // the queue, so the drop is right even if a song ended mid-drag.
+        val above = order.getOrNull(position - 1)?.key?.let(::indexOfKey)
+        val to = when {
+            above == null || above <= latestCurrent -> latestCurrent + 1
+            from > above -> above + 1
+            else -> above
+        }
+        if (from == to) localOrder = null else onMove(from, to)
     }
 
     var removed by remember { mutableStateOf<RemovedEntry?>(null) }
@@ -214,11 +227,14 @@ fun QueueContent(
     }
     fun remove(entry: QueueEntry) {
         val index = indexOfKey(entry.key) ?: return
+        // A menu opened on an upcoming song that has since started playing.
+        if (index == latestCurrent) return
         removed = RemovedEntry(index, entry.item, entry.fromAutoplay)
         onRemove(index)
     }
     fun moveTo(entry: QueueEntry, to: Int) {
         val from = indexOfKey(entry.key) ?: return
+        if (from <= latestCurrent) return
         val target = to.coerceIn(0, latestEntries.lastIndex)
         if (from != target) onMove(from, target)
     }
@@ -274,7 +290,9 @@ fun QueueContent(
                         item(key = "h:now", contentType = "label") {
                             SectionLabel("Now playing", modifier = Modifier.rowAnim(this, reduceMotion))
                         }
-                        item(key = playing.key, contentType = "now") {
+                        // Its own key: sharing the upcoming row's key carried that row's state
+                        // (an open menu, say) over when the song started playing.
+                        item(key = "now:${playing.key}", contentType = "now") {
                             NowPlayingCard(
                                 item = playing.item,
                                 isPlaying = isPlaying,

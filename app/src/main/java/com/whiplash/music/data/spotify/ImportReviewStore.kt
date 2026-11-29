@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,19 +60,32 @@ class ImportReviewStore(
     private val _reviews = MutableStateFlow<Map<Long, SpotifyImportReport>>(emptyMap())
     val reviews: StateFlow<Map<Long, SpotifyImportReport>> = _reviews
 
+    /** Completes once the saved file has been read; writes wait for it so they can't overwrite unread reviews. */
+    private val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /** Reviews removed before the saved file was read; they mustn't come back from it. */
+    private val removedBeforeLoad: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     init {
         scope.launch {
-            lock.withLock {
-                val saved = runCatching { file?.takeIf { it.exists() }?.readText()?.let(::decode) }.getOrNull().orEmpty()
-                // Anything put before the file was read is newer than the file.
-                _reviews.value = saved + _reviews.value
+            try {
+                lock.withLock {
+                    val saved = runCatching { file?.takeIf { it.exists() }?.readText()?.let(::decode) }.getOrNull().orEmpty()
+                    // Anything put before the file was read is newer than the file.
+                    _reviews.update { current -> saved.filterKeys { it !in removedBeforeLoad } + current }
+                }
+            } finally {
+                loaded.complete(Unit)
             }
         }
     }
 
     fun put(report: SpotifyImportReport) = update { it + (report.playlistId to report) }
 
-    fun remove(playlistId: Long) = update { it - playlistId }
+    fun remove(playlistId: Long) {
+        if (!loaded.isCompleted) removedBeforeLoad += playlistId
+        update { it - playlistId }
+    }
 
     /** Adds [suggestion] to the review's playlist. True when it was added, false when it was already there. */
     suspend fun addSuggestion(playlistId: Long, song: UnmatchedSong, suggestion: SuggestedSong): Boolean {
@@ -97,10 +111,12 @@ class ImportReviewStore(
     }
 
     private fun update(change: (Map<Long, SpotifyImportReport>) -> Map<Long, SpotifyImportReport>) {
-        val next = change(_reviews.value)
-        _reviews.value = next
+        _reviews.update(change)
         val f = file ?: return
-        scope.launch { lock.withLock { runCatching { f.writeText(encode(_reviews.value)) } } }
+        scope.launch {
+            loaded.await()
+            lock.withLock { runCatching { f.writeText(encode(_reviews.value)) } }
+        }
     }
 
     internal companion object {
@@ -128,7 +144,12 @@ class ImportReviewStore(
 
         fun decode(text: String): Map<Long, SpotifyImportReport> {
             val arr = JSONArray(text)
-            return (0 until arr.length()).map { arr.getJSONObject(it) }.associate { o ->
+            // One damaged entry is dropped on its own rather than losing every review.
+            return (0 until arr.length()).mapNotNull { i -> runCatching { decodeOne(arr.getJSONObject(i)) }.getOrNull() }.toMap()
+        }
+
+        private fun decodeOne(o: JSONObject): Pair<Long, SpotifyImportReport> {
+            return o.run {
                 val unmatched = o.getJSONArray("unmatched").let { ua ->
                     (0 until ua.length()).map { ua.getJSONObject(it) }.map { u ->
                         val sa = u.getJSONArray("suggestions")

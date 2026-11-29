@@ -368,8 +368,17 @@ class YoutubeSearchProvider(
                 .distinctBy { it.id }
             healthTracker.recordSuccess(PROVIDER_ID)
             ImportedPlaylist(name = info.name.orEmpty(), tracks = tracks)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
+            // A mistyped, private or deleted link says nothing about whether
+            // NewPipe works; only count real failures against its health,
+            // since playback uses the same record.
+            // (A plain ParsingException is still counted: that's how a YouTube
+            // change that breaks NewPipe shows up.)
+            val badLink = e is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException ||
+                e is IllegalArgumentException
+            if (!badLink) healthTracker.recordFailure(PROVIDER_ID)
             throw e.toProviderFailure()
         }
     }

@@ -23,7 +23,8 @@ import java.io.IOException
  */
 class DriveAppDataClient(private val http: OkHttpClient) {
 
-    data class RemoteFile(val id: String, val version: Long)
+    /** [createdTime] is RFC 3339 in UTC, so it compares as text; null if not asked for. */
+    data class RemoteFile(val id: String, val version: Long, val createdTime: String? = null)
     data class Profile(val name: String?, val email: String?, val photoUrl: String?)
 
     /** The access token was rejected (expired or revoked): get a fresh one and retry. */
@@ -36,8 +37,10 @@ class DriveAppDataClient(private val http: OkHttpClient) {
         val url = "$API/files".toHttpUrl().newBuilder()
             .addQueryParameter("spaces", "appDataFolder")
             .addQueryParameter("q", "name = '$FILE_NAME' and trashed = false")
-            .addQueryParameter("fields", "files(id,version,modifiedTime)")
-            .addQueryParameter("orderBy", "modifiedTime desc")
+            .addQueryParameter("fields", "files(id,version,createdTime)")
+            // Oldest first: if two phones ever created a copy each, they all
+            // settle on the same one.
+            .addQueryParameter("orderBy", "createdTime")
             .addQueryParameter("pageSize", "10")
             .build()
         val json = call(Request.Builder().url(url).get(), token).json()
@@ -72,7 +75,7 @@ class DriveAppDataClient(private val http: OkHttpClient) {
             .build()
         val url = "$UPLOAD/files".toHttpUrl().newBuilder()
             .addQueryParameter("uploadType", "multipart")
-            .addQueryParameter("fields", "id,version")
+            .addQueryParameter("fields", "id,version,createdTime")
             .build()
         call(Request.Builder().url(url).post(body), token).json().toRemoteFile()
     }
@@ -85,10 +88,23 @@ class DriveAppDataClient(private val http: OkHttpClient) {
         call(Request.Builder().url(url).patch(bytes.toRequestBody(MIME.toMediaType())), token).json().toRemoteFile()
     }
 
+    /** Deletes one copy of the sync file; one that's already gone is fine. */
+    suspend fun delete(token: String, id: String) = io {
+        try {
+            call(Request.Builder().url("$API/files/$id").delete(), token).close()
+        } catch (e: DriveException) {
+            if (e.code != 404) throw e
+        }
+    }
+
     /** Deletes every copy of the sync file (normally one). */
     suspend fun deleteAll(token: String) = io {
-        while (true) {
-            val file = find(token) ?: break
+        // Capped: Drive's file list can lag a delete, so the same file may be
+        // listed again; never spin on it.
+        val tried = HashSet<String>()
+        repeat(MAX_DELETE_ROUNDS) {
+            val file = find(token) ?: return@io
+            if (!tried.add(file.id)) return@io
             try {
                 call(Request.Builder().url("$API/files/${file.id}").delete(), token).close()
             } catch (e: DriveException) {
@@ -120,11 +136,16 @@ class DriveAppDataClient(private val http: OkHttpClient) {
 
     private fun Response.json(): JSONObject = use { JSONObject(it.body.string()) }
 
-    private fun JSONObject.toRemoteFile() = RemoteFile(getString("id"), optString("version").toLongOrNull() ?: 0L)
+    private fun JSONObject.toRemoteFile() = RemoteFile(
+        getString("id"),
+        optString("version").toLongOrNull() ?: 0L,
+        optString("createdTime").ifBlank { null },
+    )
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     companion object {
+        private const val MAX_DELETE_ROUNDS = 10
         const val FILE_NAME = "whiplash-library.json.gz"
         private const val MIME = "application/gzip"
         private const val API = "https://www.googleapis.com/drive/v3"

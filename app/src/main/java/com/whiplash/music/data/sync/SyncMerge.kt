@@ -30,10 +30,14 @@ object SyncMerge {
         val history = merge3(b.history, local.history, remote.history) { l, _, _ -> l }
             .entries.sortedByDescending { it.value }.take(MAX_HISTORY).associate { it.key to it.value }
         val playlists = merge3(b.playlists, local.playlists, remote.playlists) { l, r, old -> mergePlaylist(old, l, r) }
-        val replay = merge3(b.replay, local.replay, remote.replay) { l, r, _ ->
+        val replay = merge3(b.replay, local.replay, remote.replay) { l, r, old ->
+            // Both phones played it since the last sync: add both sides' new
+            // plays on top of what they had in common, so none are lost.
+            fun added(base: Long?, a: Long, c: Long) =
+                if (base == null) maxOf(a, c) else maxOf(a, c, base + (a - base) + (c - base))
             l.copy(
-                plays = maxOf(l.plays, r.plays),
-                listenedMs = maxOf(l.listenedMs, r.listenedMs),
+                plays = added(old?.plays?.toLong(), l.plays.toLong(), r.plays.toLong()).toInt(),
+                listenedMs = added(old?.listenedMs, l.listenedMs, r.listenedMs),
                 lastPlayedAtEpochMs = maxOf(l.lastPlayedAtEpochMs, r.lastPlayedAtEpochMs),
             )
         }
@@ -118,18 +122,39 @@ object SyncMerge {
 
     /**
      * Both phones edited the same playlist. Name, cover and pin come from
-     * whichever edited it last; the track list keeps this phone's order,
-     * drops tracks the other phone removed and appends tracks it added.
+     * the side that changed them (the newer edit only when both did). The
+     * track list keeps the order of the side that reordered it, drops what
+     * either side removed and adds what either side added.
      */
     fun mergePlaylist(base: SyncPlaylist?, local: SyncPlaylist, remote: SyncPlaylist): SyncPlaylist {
         val newer = if (remote.updatedAtEpochMs > local.updatedAtEpochMs) remote else local
-        val baseIds = base?.tracks?.map { it.id }?.toSet() ?: emptySet()
-        val localIds = local.tracks.map { it.id }.toSet()
-        val remoteIds = remote.tracks.map { it.id }.toSet()
-        val removedRemotely = baseIds - remoteIds
-        val tracks = local.tracks.filter { it.id !in removedRemotely } +
-            remote.tracks.filter { it.id !in baseIds && it.id !in localIds }
-        return newer.copy(
+        // Each field: whichever side changed it. Only when both did does the
+        // newer edit win, so a phone with a wrong clock can't override an
+        // edit the other side made.
+        fun <T> pick(field: (SyncPlaylist) -> T): T = when {
+            base == null -> field(newer)
+            field(local) == field(base) -> field(remote)
+            field(remote) == field(base) -> field(local)
+            else -> field(newer)
+        }
+        val baseOrder = base?.tracks?.map { it.id }.orEmpty()
+        val baseIds = baseOrder.toSet()
+        // Reordered: the songs both had in common are in a different order.
+        fun reordered(p: SyncPlaylist): Boolean {
+            val ids = p.tracks.map { it.id }
+            val kept = ids.toSet()
+            return ids.filter { it in baseIds } != baseOrder.filter { it in kept }
+        }
+        val (primary, other) = if (!reordered(local) && reordered(remote)) remote to local else local to remote
+        val primaryIds = primary.tracks.map { it.id }.toSet()
+        val removedByOther = baseIds - other.tracks.map { it.id }.toSet()
+        val tracks = primary.tracks.filter { it.id !in removedByOther } +
+            other.tracks.filter { it.id !in baseIds && it.id !in primaryIds }
+        return local.copy(
+            name = pick { it.name },
+            description = pick { it.description },
+            artworkUrl = pick { it.artworkUrl },
+            pinnedAtEpochMs = pick { it.pinnedAtEpochMs },
             createdAtEpochMs = local.createdAtEpochMs,
             updatedAtEpochMs = maxOf(local.updatedAtEpochMs, remote.updatedAtEpochMs),
             tracks = tracks.distinctBy { it.id },

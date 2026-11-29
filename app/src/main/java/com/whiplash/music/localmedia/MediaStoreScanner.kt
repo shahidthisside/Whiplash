@@ -135,7 +135,11 @@ class MediaStoreScanner(private val context: Context) {
                     if (albumId != null) acc.albumIds += albumId
                 }
             }
-        }
+        } ?: throw IllegalStateException(
+            // Null means MediaStore couldn't answer (provider restarting), not
+            // "no songs": failing keeps the library instead of emptying it.
+            "MediaStore query returned no cursor",
+        )
 
         val albumEntities = albums.map { (id, acc) ->
             LocalAlbumEntity(albumId = id, title = acc.title, artist = acc.artist, songCount = acc.songCount, year = acc.year)

@@ -907,6 +907,10 @@ private fun SeekBar(
     onSeekTo: (Long) -> Unit,
 ) {
     var isDragging by remember { mutableStateOf(false) }
+    // The gesture handlers restart when the length changes (a new song, or
+    // one whose length just became known); a drag cut off that way never
+    // gets its end callback, so let go of it here.
+    LaunchedEffect(durationMs) { isDragging = false }
     var dragPositionMs by remember { mutableStateOf(0L) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 

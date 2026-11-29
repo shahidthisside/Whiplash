@@ -141,6 +141,9 @@ internal val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
     }
 }
 
+/** The schema version; also used to check a backup can be restored. */
+const val WHIPLASH_DB_VERSION = 7
+
 /**
  * Whiplash's local-first Room database (section 35, section 63).
  *
@@ -168,7 +171,7 @@ internal val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
         ReplayTallyEntity::class,
         com.whiplash.music.data.local.entity.PlayEventEntity::class,
     ],
-    version = 7,
+    version = WHIPLASH_DB_VERSION,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -197,9 +200,40 @@ abstract class WhiplashDatabase : RoomDatabase() {
         @Volatile
         private var instance: WhiplashDatabase? = null
 
+        /**
+         * Before a schema change, copies the database aside
+         * (`whiplash.db.before-v<N>`, the last one only). If an upgrade ever
+         * lacks a migration, Room's destructive fallback below would empty the
+         * library; this copy is what makes that recoverable.
+         */
+        private fun keepCopyBeforeUpgrade(context: Context) = runCatching {
+            val db = context.getDatabasePath(DATABASE_NAME)
+            if (!db.exists()) return@runCatching
+            val version = android.database.sqlite.SQLiteDatabase.openDatabase(
+                db.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+            ).use { it.version }
+            if (version == WHIPLASH_DB_VERSION || version <= 0) return@runCatching
+            val dir = db.parentFile ?: return@runCatching
+            val prefix = "$DATABASE_NAME.before-v$version"
+            // Copied under a temporary name first, so a failed copy never
+            // leaves no copy at all.
+            val staged = listOf("", "-wal", "-shm").mapNotNull { suffix ->
+                val from = java.io.File(db.path + suffix)
+                if (!from.exists()) return@mapNotNull null
+                val tmp = java.io.File(dir, "$prefix$suffix.tmp")
+                from.copyTo(tmp, overwrite = true)
+                tmp to java.io.File(dir, prefix + suffix)
+            }
+            dir.listFiles { f -> f.name.startsWith("$DATABASE_NAME.before-v") && !f.name.endsWith(".tmp") }
+                ?.forEach { it.delete() }
+            staged.forEach { (tmp, final) -> tmp.renameTo(final) }
+        }
+
         fun getInstance(context: Context): WhiplashDatabase =
             instance ?: synchronized(this) {
-                instance ?: androidx.room.Room.databaseBuilder(
+                instance ?: run {
+                    keepCopyBeforeUpgrade(context.applicationContext)
+                    androidx.room.Room.databaseBuilder(
                     context.applicationContext,
                     WhiplashDatabase::class.java,
                     DATABASE_NAME,
@@ -221,7 +255,7 @@ abstract class WhiplashDatabase : RoomDatabase() {
                     // never relying on this fallback for a real release.
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
-                    .build().also { instance = it }
+                    .build().also { instance = it } }
             }
     }
 }

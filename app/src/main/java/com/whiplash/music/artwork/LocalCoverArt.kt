@@ -36,11 +36,17 @@ object LocalCoverArt {
      * returns the generated cover bytes when it has no picture, else null.
      */
     fun resolve(context: Context, artworkUri: String): ByteArray? {
-        val present = hasArt.getOrPut(artworkUri) {
-            runCatching {
-                context.contentResolver.openAssetFileDescriptor(Uri.parse(artworkUri), "r")
-                    ?.use { it.length != 0L } ?: false
-            }.getOrDefault(false)
+        val present = hasArt[artworkUri] ?: try {
+            (context.contentResolver.openAssetFileDescriptor(Uri.parse(artworkUri), "r")
+                ?.use { it.length != 0L } ?: false)
+                .also { hasArt[artworkUri] = it }
+        } catch (_: java.io.FileNotFoundException) {
+            // MediaStore's answer for a song with no embedded picture.
+            false.also { hasArt[artworkUri] = it }
+        } catch (_: Exception) {
+            // Something transient (provider not ready, permission): don't
+            // remember an answer, so the next play checks again.
+            return null
         }
         return if (present) null else encode(artworkUri)
     }

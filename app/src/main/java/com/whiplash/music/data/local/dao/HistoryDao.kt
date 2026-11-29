@@ -79,6 +79,9 @@ interface HistoryDao {
     )
     fun observeRecentlyPlayed(limit: Int = 50): Flow<List<HistoryEntity>>
 
+    @Query("SELECT * FROM history")
+    suspend fun getAll(): List<HistoryEntity>
+
     @Query("DELETE FROM history")
     suspend fun clear()
 

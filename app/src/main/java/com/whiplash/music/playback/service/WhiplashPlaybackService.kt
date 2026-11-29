@@ -38,7 +38,14 @@ import kotlinx.coroutines.flow.onEach
 class WhiplashPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
-    private val serviceScope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    // Supervisor: one failing collector (a settings flow, say) mustn't stop the
+    // others or the playback-resumption path with it.
+    private val serviceScope = CoroutineScope(
+        Dispatchers.Main.immediate + kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                android.util.Log.w("WhiplashPlaybackService", "Background task failed", e)
+            },
+    )
 
     /**
      * Live-updating flag read by [TogglableCacheDataSourceFactory] on every
@@ -80,6 +87,11 @@ class WhiplashPlaybackService : MediaSessionService() {
                 // NewPipePlaybackProvider expects.
                 val videoId = cacheKey.substringAfter(':', missingDelimiterValue = cacheKey)
                 kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                  // Same cap as the normal resolve, so a stalled network can't
+                  // hold the player's loading thread forever.
+                  kotlinx.coroutines.withTimeoutOrNull(
+                      30_000L, // PlaybackController.RESOLVE_STREAM_TIMEOUT_MS
+                  ) {
                     val quality = app.settingsRepository.effectiveAudioQuality()
                     // Through PlaybackManager so the pinned format is kept (this
                     // song's bytes may be mid-read from the cache) and a
@@ -89,6 +101,7 @@ class WhiplashPlaybackService : MediaSessionService() {
                     )
                     (app.playbackManager.resolveStream(item, quality, keepAnyPinnedFormat = true)
                         as? com.whiplash.music.playback.provider.FallbackResult.Success)?.value?.streamUrl
+                  }
                 }
             },
         )

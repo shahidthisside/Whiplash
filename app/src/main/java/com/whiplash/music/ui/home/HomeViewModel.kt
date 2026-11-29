@@ -339,7 +339,7 @@ class HomeViewModel(
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { found.withoutNearDuplicates() }
                     }.map { ShelfItem.Track(it) }
             }
-        }.getOrDefault(emptyList())
+        }.rethrowCancellation().getOrDefault(emptyList())
             .distinctBy { it.key }
             .take(MAX_SHELF_ITEMS)
         return if (items.isEmpty()) null else HomeShelf(spec, items)
@@ -552,10 +552,10 @@ class HomeViewModel(
             val blended = coroutineScope {
                 val radios = async {
                     val recent = withTimeoutOrNull(5_000L) { libraryRepository.observeRecentlyPlayed(limit = 25).first() }.orEmpty()
-                    runCatching { radioSource?.load(recent) }.getOrNull().orEmpty()
+                    runCatching { radioSource?.load(recent) }.rethrowCancellation().getOrNull().orEmpty()
                 }
                 val resultSets = queries.map { query ->
-                    async { runCatching { youtubeSearchRepository.search(query) }.getOrDefault(emptyList()) }
+                    async { runCatching { youtubeSearchRepository.search(query) }.rethrowCancellation().getOrDefault(emptyList()) }
                 }.awaitAll()
                 // Still nothing on screen (first launch): the searches land in
                 // a second or two, the radios take longer. Show the searches
@@ -615,7 +615,7 @@ class HomeViewModel(
         if (list.size == target) return list
         val seen = list.mapTo(HashSet()) { it.id }
         val dupes = com.whiplash.music.recommend.NearDuplicateFilter().apply { list.forEach { add(it) } }
-        val extra = runCatching { youtubeSearchRepository.search(QUICK_PICKS_QUERY) }.getOrDefault(emptyList())
+        val extra = runCatching { youtubeSearchRepository.search(QUICK_PICKS_QUERY) }.rethrowCancellation().getOrDefault(emptyList())
             .filter { seen.add(it.id) && dupes.accept(it) }
         return list + extra.take(target - list.size)
     }
@@ -765,3 +765,7 @@ class HomeViewModel(
 // provenance: V2hpcGxhc2ggLSBTaGFoaWQgQW5zYXJp
 /** Recent plays read for Speed dial: enough to fill every page after pinned songs. */
 private const val SPEED_DIAL_FETCH = 60
+
+/** A cancelled load must stop, not count as "found nothing". */
+private fun <T> Result<T>.rethrowCancellation(): Result<T> =
+    onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }

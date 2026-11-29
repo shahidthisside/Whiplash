@@ -119,6 +119,9 @@ class DownloadManager(
     // on for multi-step invariants).
     private val activeDownloads = java.util.concurrent.ConcurrentHashMap<String, ActiveDownload>()
 
+    /** Cancelled downloads that may still be cleaning up their file. */
+    private val cancelling = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
     private val _progress = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val progress: StateFlow<Map<String, DownloadProgress>> = _progress
 
@@ -169,13 +172,20 @@ class DownloadManager(
             return
         }
         _inFlightTracks.update { it + (track.id to track) }
+        // A download cancelled a moment ago may still be cleaning up the same
+        // file; let it finish first so it can't delete the new copy.
+        val previous = cancelling.remove(track.id)
         val job = scope.launch {
+            previous?.join()
             runDownload(track)
         }
-        activeDownloads[track.id] = ActiveDownload(job, track)
+        val entry = ActiveDownload(job, track)
+        activeDownloads[track.id] = entry
         job.invokeOnCompletion {
-            activeDownloads.remove(track.id)
-            _inFlightTracks.update { it - track.id }
+            // Only clear this job's own entry, never a newer restart's.
+            if (activeDownloads.remove(track.id, entry) || activeDownloads[track.id] == null) {
+                _inFlightTracks.update { it - track.id }
+            }
         }
         if (showToast) {
             com.whiplash.music.ui.common.ToastController.show("Download started")
@@ -219,7 +229,16 @@ class DownloadManager(
      * missing file is silently ignored by [File.delete]).
      */
     fun cancelDownload(trackId: String) {
-        activeDownloads.remove(trackId)?.job?.cancel()
+        activeDownloads.remove(trackId)?.job?.let { job ->
+            job.cancel()
+            // An earlier cancelled attempt may still be cleaning up too; a
+            // restart must wait for both.
+            val waitFor = cancelling[trackId]?.let { older ->
+                scope.launch { older.join(); job.join() }
+            } ?: job
+            cancelling[trackId] = waitFor
+            waitFor.invokeOnCompletion { cancelling.remove(trackId, waitFor) }
+        }
         _progress.update { it - trackId }
         _inFlightTracks.update { it - trackId }
         runCatching { audioFileFor(trackId).delete() }
@@ -384,6 +403,10 @@ class DownloadManager(
             }.onFailure { Log.w(TAG, "Metadata tagging failed for ${track.id}, download itself still succeeded", it) }
         }
 
+        // A cancel that landed during tagging has already deleted the file;
+        // don't leave a COMPLETED row pointing at nothing.
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (!audioFile.exists()) return
         downloadDao.upsert(
             DownloadEntity(
                 id = track.id,

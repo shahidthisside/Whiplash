@@ -111,7 +111,14 @@ class PlaybackController(
     private var controller: MediaController? = null
     private var connectionFuture: ListenableFuture<MediaController>? = null
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                // A failed background step (e.g. a Room write on a full disk)
+                // must not take playback, or the whole app, down with it.
+                android.util.Log.w("PlaybackController", "Background task failed", e)
+            },
+    )
     private var positionTickerJob: Job? = null
 
     // 4.7 Monthly Replay: real listening time. The position ticker only runs
@@ -445,7 +452,13 @@ class PlaybackController(
         // already retried a few times, see StreamLoadErrorPolicy).
         val url = currentStreamUrl
         if (error.errorCode in CONNECTION_ERROR_CODES && current != null && url != null &&
-            !url.startsWith("$PENDING_SCHEME://") && networkRetries < MAX_NETWORK_RETRIES
+            !url.startsWith("$PENDING_SCHEME://") && networkRetries < MAX_NETWORK_RETRIES &&
+            // With no network at all these retries can't succeed; the player
+            // has already retried for a while, so say so instead (Play picks
+            // up from this spot once the phone is back online). A brief gap
+            // while switching Wi-Fi/mobile is already over by now: the player
+            // retried for ~15 s (StreamLoadErrorPolicy) before reporting this.
+            hasInternet()
         ) {
             networkRetries++
             val wait = NETWORK_RETRY_BASE_MS shl (networkRetries - 1)
@@ -473,6 +486,13 @@ class PlaybackController(
         // user asked to play anyway. A repeat failure for the same track is
         // also treated as genuinely broken.
         if (track == null || errorRecoveryAttemptedForItemId == track.id) {
+            surfacePlayerError(current, error, failedPositionMs)
+            return
+        }
+
+        // Offline: a fresh lookup can only fail too, after its full timeout.
+        // Say so now instead.
+        if (error.errorCode in CONNECTION_ERROR_CODES && !hasInternet()) {
             surfacePlayerError(current, error, failedPositionMs)
             return
         }
@@ -508,6 +528,13 @@ class PlaybackController(
             startMediaItem(track, resolvedStreamUrl = fresh.streamUrl, resumeAtMs = failedPositionMs, isErrorRecovery = true, streamBitrateBps = fresh.bitrateBps, play = play)
         }
     }
+
+    /** Whether any network with working internet is up right now. */
+    private fun hasInternet(): Boolean = runCatching {
+        val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.activeNetwork?.let(cm::getNetworkCapabilities) ?: return@runCatching false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     /** The next Play loads [item] again and starts it at [positionMs]. */
     private fun rememberResumePoint(item: PlayableItem, positionMs: Long) {
@@ -679,7 +706,13 @@ class PlaybackController(
         connectionFuture = future
         future.addListener(
             {
-                controller = future.get().also { it.addListener(playerListener) }
+                val built = runCatching { future.get() }.getOrNull()
+                if (built == null) {
+                    // The session service couldn't be reached; allow a later connect() to retry.
+                    connectionFuture = null
+                    return@addListener
+                }
+                controller = built.also { it.addListener(playerListener) }
                 controllerReady.complete(Unit)
                 refreshPositionAndDuration()
                 onReady()
@@ -1126,7 +1159,7 @@ class PlaybackController(
                     maybeExtendQueueWithRecommendations(item)
                     scope.launch {
                         val quality = settingsRepository.effectiveAudioQuality()
-                        libraryRepository.cacheSong(item)
+                        runCatching { libraryRepository.cacheSong(item) }
                         // Wrapped in withTimeout: playbackManager.resolveStream()
                         // (and the NewPipeExtractor calls under it) has no
                         // internal timeout of its own beyond individual HTTP
@@ -1250,6 +1283,8 @@ class PlaybackController(
                         // firstLoadableArtwork already loaded it into Coil's cache.
                         art?.let { url -> artworkPreloadCache[PlayableItemMediaItemMapper.mediaIdOf(nextItem)] = url }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Prefetch is a latency optimization only; a failure here just
                     // means the next track resolves normally (with its usual
@@ -1271,6 +1306,8 @@ class PlaybackController(
                     if (artworkUrl != null) {
                         artworkPreloadCache[PlayableItemMediaItemMapper.mediaIdOf(prevItem)] = artworkUrl
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Same as above: artwork prefetch is a nice-to-have only.
                 }
@@ -1341,6 +1378,8 @@ class PlaybackController(
                 queue.addAll(toAdd)
                 trimConsumedQueueHistory()
                 _state.update { it.copy(queue = queue.toList(), currentIndex = currentIndex, autoplayIds = autoplayIds.toSet()) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Autoplay extension is a nice-to-have; a failure here must
                 // never disrupt the track that's already playing.
@@ -1432,6 +1471,8 @@ class PlaybackController(
         scope.launch {
             val candidates = try {
                 newPipePlaybackProvider.getPlayerInfo(item.id).artworkCandidates
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyList()
             }
@@ -2152,12 +2193,16 @@ class PlaybackController(
     private suspend fun fadeOutAndPauseForSleepTimer() {
         val c = controller ?: return
         val steps = 20
-        for (i in steps downTo 0) {
-            c.volume = i / steps.toFloat()
-            delay(80)
+        try {
+            for (i in steps downTo 0) {
+                c.volume = i / steps.toFloat()
+                delay(80)
+            }
+            c.pause()
+        } finally {
+            // Also restores the volume if the timer is cancelled mid-fade.
+            c.volume = 1f
         }
-        c.pause()
-        c.volume = 1f
     }
 
     private fun refreshPositionAndDuration() {

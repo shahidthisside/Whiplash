@@ -54,6 +54,10 @@ interface PinnedDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun add(pinned: PinnedEntity)
 
+    /** Sets when [trackId] was pinned, on whichever online row it has. */
+    @Query("UPDATE pinned_speed_dial SET pinnedAtEpochMs = :at WHERE trackId = :trackId AND source IN ('YOUTUBE', 'DOWNLOAD')")
+    suspend fun setPinnedAt(trackId: String, at: Long)
+
     /** See [observeIsPinned]'s own doc on the YOUTUBE/DOWNLOAD normalization — removes whichever of the two source rows actually exists for this id, not just the exact [source] passed in. */
     @Query(
         """

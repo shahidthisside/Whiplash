@@ -50,6 +50,10 @@ class RadioSession(val seed: PlayableItem.YoutubeTrack) {
     internal var cursor: Any? = null
     internal var feedStarted = false
     internal var feedDone = false
+    /** Failed fetches in a row for the current feed; after a few it's treated as ended. */
+    internal var feedFailures = 0
+    /** Failed "related" fetches per base song. */
+    internal val relatedFailures = HashMap<String, Int>()
     internal val usedFeedSeeds = hashSetOf(seed.id)
     internal val usedRelatedSeeds = HashSet<String>()
     internal val pool = ArrayDeque<PlayableItem.YoutubeTrack>()
@@ -396,12 +400,20 @@ class RadioEngine(
     private suspend fun refill(session: RadioSession): Boolean {
         repeat(MAX_SOURCE_HOPS) {
             if (!session.feedDone) {
-                val page = runCatching {
+                val page = try {
                     fetchRadio(session.feedSeed.id, if (session.feedStarted) session.cursor else null)
-                }.getOrNull()
-                if (page == null) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A network blip: keep this radio as it is and try again on
+                    // the next refill. Only a radio that keeps failing is given
+                    // up, so the other sources below get their turn.
+                    if (++session.feedFailures < MAX_FETCH_FAILURES) return false
                     session.feedDone = true
-                } else {
+                    null
+                }
+                if (page != null) {
+                    session.feedFailures = 0
                     session.feedStarted = true
                     session.cursor = page.next
                     if (page.next == null) session.feedDone = true
@@ -431,8 +443,18 @@ class RadioEngine(
                 RadioSource.SAMPLED -> startFeed(session, sampledSeed!!, RadioSource.SAMPLED)
                 RadioSource.RELATED -> {
                     val base = relatedBase!!
+                    val related = try {
+                        fetchRelated(base.id)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Offline: don't use up this seed yet; it can be tried again.
+                        val failures = (session.relatedFailures[base.id] ?: 0) + 1
+                        session.relatedFailures[base.id] = failures
+                        if (failures < MAX_FETCH_FAILURES) return false
+                        emptyList()
+                    }
                     session.usedRelatedSeeds += base.id
-                    val related = runCatching { fetchRelated(base.id) }.getOrDefault(emptyList())
                     val fresh = related.filter { session.seen.add(it.id) }
                     session.unverified += fresh.map { it.id }
                     fresh.forEach { session.sourceOf[it.id] = RadioSource.RELATED }
@@ -452,6 +474,7 @@ class RadioEngine(
         session.cursor = null
         session.feedStarted = false
         session.feedDone = false
+        session.feedFailures = 0
     }
 
     /** One more example for the bandit and the ranker from how [track] went. */
@@ -473,5 +496,7 @@ class RadioEngine(
         private const val HISTORY_REFRESH_MS = 10 * 60_000L
         private const val MMR_LAMBDA = 0.72
         private const val MAX_SOURCE_HOPS = 6
+        /** Failed fetches in a row before a source is given up for this session. */
+        private const val MAX_FETCH_FAILURES = 3
     }
 }

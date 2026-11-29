@@ -560,8 +560,22 @@ class BackupManager(
         if (s.has("quickPicksPeek")) runCatching { settingsRepository.setQuickPicksPeek(s.getBoolean("quickPicksPeek")) }
         if (s.has("tasteArtists") || s.has("tasteGenres") || s.has("tasteLanguages")) {
             runCatching {
-                fun list(key: String): List<String> = s.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
-                settingsRepository.setTaste(list("tasteLanguages"), list("tasteGenres"), list("tasteArtists"))
+                // Sync carries values as text ("[\"a\",\"b\"]") and sends only the
+                // keys that changed, so accept either form and keep the current
+                // value for a key that isn't here.
+                suspend fun list(key: String, current: suspend () -> List<String>): List<String> {
+                    if (!s.has(key)) return current()
+                    if (s.isNull(key)) return emptyList()
+                    val array = s.optJSONArray(key)
+                        ?: s.optString(key).takeIf { it.isNotBlank() }?.let { org.json.JSONArray(it) }
+                        ?: return emptyList()
+                    return List(array.length()) { array.getString(it) }
+                }
+                settingsRepository.setTaste(
+                    list("tasteLanguages") { settingsRepository.tasteLanguages.first() },
+                    list("tasteGenres") { settingsRepository.tasteGenres.first() },
+                    list("tasteArtists") { settingsRepository.tasteArtists.first() },
+                )
             }
         }
         if (s.has("speedDialPaging")) {
@@ -724,6 +738,24 @@ class BackupManager(
                     while (entry != null) {
                         when (entry.name) {
                             DB_NAME -> {
+                                // Extract to a side file and check it before it
+                                // replaces anything: a truncated zip, a non-
+                                // Whiplash file or a backup from a newer app
+                                // version would otherwise leave a broken
+                                // database that Room then wipes.
+                                val staged = File(dbFile.path + ".restore")
+                                staged.delete()
+                                val usable = try {
+                                    staged.outputStream().use { zipIn.copyTo(it) }
+                                    isUsableDatabase(staged)
+                                } finally {
+                                    if (!staged.exists() || staged.length() == 0L) staged.delete()
+                                }
+                                if (!usable) {
+                                    staged.delete()
+                                    Log.w(TAG, "restore(): the backup's database is damaged or from a newer version")
+                                    return@withContext false
+                                }
                                 // Close the live connection and remove any
                                 // stale WAL/SHM side files first, otherwise
                                 // SQLite could try to replay an old WAL
@@ -731,7 +763,10 @@ class BackupManager(
                                 database.close()
                                 File(dbFile.path + "-wal").delete()
                                 File(dbFile.path + "-shm").delete()
-                                dbFile.outputStream().use { zipIn.copyTo(it) }
+                                if (!staged.renameTo(dbFile)) {
+                                    dbFile.outputStream().use { out -> staged.inputStream().use { it.copyTo(out) } }
+                                    staged.delete()
+                                }
                                 restoredAnything = true
                             }
                             SETTINGS_FILENAME -> {
@@ -751,6 +786,18 @@ class BackupManager(
         }.onFailure { Log.w(TAG, "restore() failed", it) }.getOrDefault(false)
     }
 
+
+    /** Opens [file] read-only and checks it's an intact Whiplash database this version can open. */
+    private fun isUsableDatabase(file: File): Boolean = runCatching {
+        android.database.sqlite.SQLiteDatabase.openDatabase(
+            file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+        ).use { db ->
+            val version = db.version
+            val intact = db.rawQuery("PRAGMA quick_check", null).use { c -> c.moveToFirst() && c.getString(0) == "ok" }
+            val hasSongs = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playlists'", null).use { it.moveToFirst() }
+            intact && hasSongs && version in 1..DB_SCHEMA_VERSION
+        }
+    }.getOrDefault(false)
 
     /**
      * The database half of [restoreSelective], extracted so it can run
@@ -781,6 +828,8 @@ class BackupManager(
         }
 
         json.optJSONArray(BackupCategory.PLAYLISTS.name)?.let { playlists ->
+            val existingPlaylists = database.playlistDao().getAll()
+                .mapTo(HashSet()) { it.name to it.createdAtEpochMs }
             for (i in 0 until playlists.length()) {
                 val p = playlists.getJSONObject(i)
                 // A fresh playlist row (never reusing the backed-up
@@ -791,6 +840,9 @@ class BackupManager(
                 // a device that already has other playlists). The
                 // *name* is what a user actually recognizes their
                 // playlist by, not its internal id.
+                // The same playlist already restored (same name, same creation
+                // time): restoring a file twice mustn't duplicate it.
+                if ((p.getString("name") to p.getLong("createdAtEpochMs")) in existingPlaylists) continue
                 val newId = database.playlistDao().insert(
                     PlaylistEntity(
                         name = p.getString("name"),
@@ -829,8 +881,12 @@ class BackupManager(
         }
 
         json.optJSONArray(BackupCategory.HISTORY.name)?.let { history ->
+            val existingPlays = database.historyDao().getAll()
+                .mapTo(HashSet()) { Triple(it.trackId, it.source, it.playedAtEpochMs) }
             for (i in 0 until history.length()) {
                 val h = history.getJSONObject(i)
+                val key = Triple(h.getString("trackId"), MediaSource.valueOf(h.getString("source")), h.getLong("playedAtEpochMs"))
+                if (!existingPlays.add(key)) continue
                 database.historyDao().insert(
                     HistoryEntity(
                         trackId = h.getString("trackId"),
@@ -915,6 +971,7 @@ class BackupManager(
 
     companion object {
         private const val DB_NAME = "whiplash.db"
+        private const val DB_SCHEMA_VERSION = com.whiplash.music.data.local.WHIPLASH_DB_VERSION
         private const val SETTINGS_FILENAME = "whiplash_settings.preferences_pb"
 
         // Real, reported diagnosability gap (UAT audit finding): every

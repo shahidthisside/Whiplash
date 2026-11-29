@@ -172,8 +172,14 @@ class LocalLibraryViewModel(
         }
     }
 
+    /** A change arrived while a scan was running; scan once more when it ends. */
+    private var rescanPending = false
+
     fun rescan() {
-        if (_isScanning.value) return
+        if (_isScanning.value) {
+            rescanPending = true
+            return
+        }
         viewModelScope.launch {
             _isScanning.value = true
             try {
@@ -190,6 +196,10 @@ class LocalLibraryViewModel(
                 _scanError.value = true
             } finally {
                 _isScanning.value = false
+            }
+            if (rescanPending) {
+                rescanPending = false
+                rescan()
             }
         }
     }

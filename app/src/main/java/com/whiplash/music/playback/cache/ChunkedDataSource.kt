@@ -134,7 +134,10 @@ class ChunkedDataSource(
             val totalLength = parseContentRangeTotalLength(upstream.responseHeaders)
             if (totalLength != null) {
                 bytesRemainingInResource = totalLength - nextChunkPosition
-                resolvedResourceLength = totalLength
+                // open() reports bytes from the request's start, not the whole
+                // file: after a seek, returning the total would make the cache
+                // think the song is longer than it is.
+                resolvedResourceLength = totalLength - spec.position
             }
             // If the server didn't send a parseable Content-Range (e.g. a
             // plain 200 response because the resource turned out to be

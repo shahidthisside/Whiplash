@@ -28,10 +28,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
@@ -183,7 +183,12 @@ class CloudSyncManager(
         val callback = object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) { trySend(isOnline()) }
             override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) { trySend(isOnline()) }
-            override fun onLost(network: android.net.Network) { trySend(isOnline()) }
+            // The lost network can still be reported as active for a moment; only
+            // trust "online" here if a different network has taken over.
+            override fun onLost(network: android.net.Network) {
+                val active = runCatching { connectivity?.activeNetwork }.getOrNull()
+                trySend(active != null && active != network && isOnline())
+            }
         }
         trySend(isOnline())
         val registered = runCatching { connectivity?.registerDefaultNetworkCallback(callback) }.isSuccess
@@ -371,12 +376,13 @@ class CloudSyncManager(
     }
 
     private suspend fun syncOnce(token: String, email: String) {
+        var forceFirstSync = false
         repeat(MAX_ATTEMPTS) {
             val knownId = prefs.getString(KEY_FILE_ID, null)
             val knownVersion = prefs.getLong(KEY_VERSION, -1L)
             val remoteFile = knownId?.let { drive.meta(token, it) } ?: drive.find(token)
 
-            var base = readBase(email)
+            var base = if (forceFirstSync) null else readBase(email)
             val remote: SyncSnapshot = when {
                 remoteFile == null -> {
                     // No cloud copy (first sync, or it was deleted from another
@@ -410,7 +416,27 @@ class CloudSyncManager(
                     if (latest != null && latest.version != remoteFile.version) return@repeat
                 }
                 val bytes = SyncCodec.encode(merged, Build.MODEL ?: "Android", System.currentTimeMillis())
-                if (remoteFile == null) drive.create(token, bytes) else drive.update(token, remoteFile.id, bytes)
+                if (remoteFile == null) {
+                    val created = drive.create(token, bytes)
+                    // Another phone may have made its first copy at the same
+                    // moment. Keep only the oldest, and merge into it.
+                    // Only when the other one is surely older: Drive's list can
+                    // lag, and two phones must never both delete their own.
+                    val oldest = drive.find(token)
+                    val otherIsOlder = oldest != null && oldest.id != created.id &&
+                        oldest.createdTime != null && created.createdTime != null &&
+                        oldest.createdTime < created.createdTime
+                    if (otherIsOlder) {
+                        drive.delete(token, created.id)
+                        // Merge into it as a first sync: a base left from an
+                        // earlier cloud copy would read as "deleted there".
+                        forceFirstSync = true
+                        return@repeat
+                    }
+                    created
+                } else {
+                    drive.update(token, remoteFile.id, bytes)
+                }
             } else {
                 remoteFile
             }
@@ -526,7 +552,18 @@ class CloudSyncManager(
                         profileStore.profile.drop(1).map { },
                     )
                     changes
-                        .filter { System.currentTimeMillis() > ignoreChangesUntil }
+                        // Changes in the moments after a sync are mostly the sync's
+                        // own writes, but a real edit can land there too. Hold them
+                        // until the window closes instead of dropping them; the
+                        // sync that follows finds nothing to send if they were ours.
+                        .conflate()
+                        .onEach {
+                            while (true) {
+                                val wait = ignoreChangesUntil - System.currentTimeMillis()
+                                if (wait <= 0) break
+                                delay(wait)
+                            }
+                        }
                         .onEach { setPending(true) }
                         .debounce(CHANGE_DEBOUNCE_MS)
                         .collect { if (isOnline()) sync() }

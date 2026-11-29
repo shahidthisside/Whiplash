@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Shahid Ansari. All rights reserved.
+  Proprietary software. Copying, modification, rebuilding or redistribution
+  is not permitted without written permission. See LICENSE.
+-->
+<!-- Android 12+: downloaded songs are left out of cloud backup (see
+     backup_rules.xml). A device-to-device transfer has no size limit, so
+     they're kept there. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="downloads/" />
+    </cloud-backup>
+</data-extraction-rules>

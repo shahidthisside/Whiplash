@@ -309,7 +309,7 @@ private fun shareYoutubePlaylist(context: android.content.Context, detail: com.w
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, "${detail.title} — ${detail.url}")
     }
-    context.startActivity(android.content.Intent.createChooser(sendIntent, "Share playlist"))
+    runCatching { context.startActivity(android.content.Intent.createChooser(sendIntent, "Share playlist")) }
 }
 
 /**

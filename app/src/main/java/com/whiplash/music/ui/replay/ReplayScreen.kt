@@ -762,7 +762,10 @@ private fun PosterPage(s: ReplaySummary, colors: PlayerColors, onPlay: () -> Uni
                     scope.launch {
                         runCatching { sharePoster(context, layer.toImageBitmap(), s.monthKey) }
                             .onFailure {
-                                com.whiplash.music.ui.common.ToastController.show("Couldn't create the image")
+                                // Leaving Replay mid-share isn't a failure worth a toast.
+                                if (it !is kotlinx.coroutines.CancellationException) {
+                                    com.whiplash.music.ui.common.ToastController.show("Couldn't create the image")
+                                }
                             }
                         sharing = false
                     }

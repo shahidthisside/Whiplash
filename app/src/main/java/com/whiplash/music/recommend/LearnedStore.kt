@@ -28,8 +28,10 @@ class FileLearnedStore(private val file: File) : LearnedStore {
     }
 
     fun clear() {
-        generation++
+        // Delete first: a load in between must not bring the old data back
+        // under the new generation.
         runCatching { file.delete() }
+        generation++
     }
 
     /** Replaces what's learned (a restore); the radio reloads it on its next batch. */

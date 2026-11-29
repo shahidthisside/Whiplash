@@ -3,6 +3,7 @@
 // is not permitted without written permission. See LICENSE.
 package com.whiplash.music.innertube
 
+import com.whiplash.music.data.net.executeCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,13 +93,15 @@ class InnerTubeClient(
         // A whole-call limit: the read timeout only covers gaps between bytes,
         // so a response trickling in could otherwise hold up autoplay for minutes.
         val call = http.newCall(request).apply { timeout().timeout(CALL_TIMEOUT_S, TimeUnit.SECONDS) }
-        call.execute().use { response ->
+        call.executeCancellable { response ->
             if (!response.isSuccessful) throw IOException("InnerTube $endpoint: HTTP ${response.code}")
             val json = JSONObject(response.body.string())
             json.optJSONObject("responseContext")?.optString("visitorData")?.takeIf { it.isNotEmpty() }?.let { visitorData = it }
             json
         }
     }
+
+    @Volatile private var lastScrapeFailMs = Long.MIN_VALUE / 2
 
     /**
      * The version music.youtube.com currently serves. Looked up once and
@@ -118,7 +121,13 @@ class InnerTubeClient(
                 }
                 return@withLock stored.version
             }
-            (scrapeVersion() ?: stored?.version ?: FALLBACK_VERSION).also { clientVersion = it }
+            if (now() - lastScrapeFailMs in 0 until SCRAPE_RETRY_MS) return@withLock stored?.version ?: FALLBACK_VERSION
+            val scraped = scrapeVersion()
+            if (scraped != null) return@withLock scraped.also { clientVersion = it }
+            lastScrapeFailMs = now()
+            // Couldn't read the page (often offline). Use a stand-in for now
+            // but don't keep it, so the next request tries the page again.
+            stored?.version ?: FALLBACK_VERSION
         }
     }
 
@@ -133,6 +142,8 @@ class InnerTubeClient(
     private fun region(): String = Locale.getDefault().country.takeIf { it.length == 2 } ?: "US"
 
     private companion object {
+        /** After a failed page read, how long to use the stand-in before trying again. */
+        const val SCRAPE_RETRY_MS = 60_000L
         const val ORIGIN = "https://music.youtube.com"
         const val BASE = "$ORIGIN/youtubei/v1"
         const val FALLBACK_VERSION = "1.20250122.01.00"

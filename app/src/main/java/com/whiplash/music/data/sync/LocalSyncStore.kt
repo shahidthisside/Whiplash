@@ -138,6 +138,12 @@ class LocalSyncStore(
             if (newFavorites.isNotEmpty()) {
                 favoriteDao.addAll(newFavorites.map { (id, at) -> FavoriteEntity(id, MediaSource.YOUTUBE, at) })
             }
+            // Same song, different time on each phone: take the merged time
+            // here too, or each phone keeps re-uploading its own forever.
+            merged.favorites.forEach { (id, at) ->
+                val was = old.favorites[id]
+                if (was != null && was != at) favoriteDao.setAddedAt(id, at)
+            }
 
             val pinnedDao = database.pinnedDao()
             (old.pinned.keys - merged.pinned.keys).forEach { id ->
@@ -146,6 +152,10 @@ class LocalSyncStore(
             }
             merged.pinned.filterKeys { it !in old.pinned }.forEach { (id, at) ->
                 pinnedDao.add(PinnedEntity(id, MediaSource.YOUTUBE, at))
+            }
+            merged.pinned.forEach { (id, at) ->
+                val was = old.pinned[id]
+                if (was != null && was != at) pinnedDao.setPinnedAt(id, at)
             }
 
             val historyDao = database.historyDao()

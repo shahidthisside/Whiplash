@@ -77,6 +77,18 @@ class Mp4TaggerTest {
     }
 
     @Test
+    fun `the hdlr box names mdir as its handler type, as iTunes writes it`() {
+        val tagged = Mp4Tagger.tag(fakeMp4(), title = "T", artist = "A", album = null, cover = null)
+        val moov = parseTopLevel(parseTopLevel(tagged).first { it.type == "moov" }.content)
+        val meta = parseTopLevel(moov.first { it.type == "udta" }.content).first { it.type == "meta" }
+        val hdlr = parseTopLevel(meta.content.copyOfRange(4, meta.content.size)).first { it.type == "hdlr" }.content
+        // version/flags (4), pre_defined (4), then handler_type.
+        assertEquals(0, hdlr.copyOfRange(4, 8).sumOf { it.toInt() })
+        assertEquals("mdir", String(hdlr.copyOfRange(8, 12), Charsets.US_ASCII))
+        assertEquals("appl", String(hdlr.copyOfRange(12, 16), Charsets.US_ASCII))
+    }
+
+    @Test
     fun `tagged moov contains a parseable udta meta ilst with the right title and artist`() {
         val original = fakeMp4()
         val tagged = Mp4Tagger.tag(original, title = "My Title", artist = "My Artist", album = null, cover = null)

@@ -3,6 +3,7 @@
 // is not permitted without written permission. See LICENSE.
 package com.whiplash.music.data.spotify
 
+import com.whiplash.music.data.net.executeCancellable
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +30,7 @@ class OkHttpSpotifyHttp(private val client: OkHttpClient) : SpotifyHttp {
             .build()
         val call = client.newCall(request)
         call.timeout().timeout(CALL_TIMEOUT_S, TimeUnit.SECONDS)
-        call.execute().use { r -> SpotifyHttp.Reply(r.code, r.body.string(), r.request.url.toString()) }
+        call.executeCancellable { r -> SpotifyHttp.Reply(r.code, r.body.string(), r.request.url.toString()) }
     }
 
     private companion object {
@@ -68,11 +69,11 @@ class SpotifyReader(private val http: SpotifyHttp) {
         val embed = SpotifyPages.parseEmbed(reply.body)
         val name = embed.name.ifBlank { if (embed.kind == SpotifyLink.Kind.ALBUM) "Spotify album" else "Spotify playlist" }
 
-        if (embed.kind != SpotifyLink.Kind.PLAYLIST || embed.tracks.size < SpotifyPages.EMBED_LIMIT || embed.token == null) {
+        if (embed.kind != SpotifyLink.Kind.PLAYLIST || embed.rawCount < SpotifyPages.EMBED_LIMIT || embed.token == null) {
             return SpotifyCollection(name, embed.kind, embed.tracks, embed.tracks.size)
         }
         return try {
-            val (rest, total) = readRest(link, embed.token, offset = embed.tracks.size)
+            val (rest, total) = readRest(link, embed.token, offset = embed.rawCount)
             SpotifyCollection(name, embed.kind, embed.tracks + rest, maxOf(total, embed.tracks.size + rest.size))
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
