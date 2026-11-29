@@ -30,7 +30,33 @@ import java.util.concurrent.TimeUnit
  * Dependency injection framework and other cross-cutting systems are
  * introduced in later phases as those systems are built.
  */
-class WhiplashApplication : Application() {
+class WhiplashApplication : Application(), coil.ImageLoaderFactory {
+
+    /**
+     * The one image loader the whole app uses for covers.
+     *
+     * YouTube's thumbnail server marks covers as stale after 2 hours
+     * (`Cache-Control: max-age=7200`), and Coil's default obeys that. So
+     * after a longer break every Speed dial cover was fetched again before
+     * it was drawn, and Home opened with empty tiles until the network
+     * answered. A cover's link never points to a different picture (a new
+     * cover gets a new link), so a saved copy is always right to show:
+     * covers are kept until the cache is full, not until the server's date.
+     *
+     * Same folder as Coil's default, so covers already saved are kept.
+     * Each size is a separate link and a separate file, so the full
+     * player's large cover is never replaced by a list thumbnail.
+     */
+    override fun newImageLoader(): coil.ImageLoader =
+        coil.ImageLoader.Builder(this)
+            .respectCacheHeaders(false)
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(IMAGE_CACHE_BYTES)
+                    .build()
+            }
+            .build()
 
     val database: WhiplashDatabase by lazy { WhiplashDatabase.getInstance(this) }
 
@@ -323,5 +349,10 @@ class WhiplashApplication : Application() {
                 AppStartupPreloader(this@WhiplashApplication, libraryRepository, youtubeSearchRepository).preload()
             }
         }
+    }
+
+    private companion object {
+        /** About 1,500 played songs (small + large cover); oldest unused covers go first when full. */
+        const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
     }
 }

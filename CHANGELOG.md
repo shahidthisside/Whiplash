@@ -73,6 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Leaving search or an import now stops its network requests straight away.
   - The list of songs to review after an import could lose entries when the app started.
 - Reset recommendations could bring back some of what it had forgotten.
+- Opening the app after a few hours showed empty Speed dial tiles until the covers downloaded again. Covers already seen now show straight away, even offline. They're kept in a 200 MB cache, and the oldest go first when it's full.
 - YouTube Music search recovers by itself after a failed version lookup.
 
 ## [1.1.0] - 2026-10-04
