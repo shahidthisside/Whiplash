@@ -35,6 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - After you allow access to music in Android settings, the library refreshes when you come back.
   - A cover that failed to load once no longer stays blank until the app restarts.
 - Playback:
+  - With crossfade on, seeking back or pausing during the fade at the end of a song left the rest of it quiet. The fade now follows the song's position, so the volume comes back as soon as you seek out of it.
+  - The sleep timer now counts only while music plays. A pause no longer uses it up.
+  - Streaming with the screen off keeps Wi-Fi awake, so a weak connection doesn't stutter. Released when paused.
+  - Autoplay adds songs when two are left instead of one, and tries again after 5 and 15 seconds if the lookup fails, so the music doesn't stop on a weak connection.
   - The app could crash when it couldn't connect to the player after being closed in the background. It now tries again.
   - With no internet, tapping a song took about 75 seconds to show an error. It now takes about 15.
   - Autoplay stopped for good after one network error. It now tries again, and after three failures uses another source.

@@ -25,6 +25,8 @@
         android:maxSdkVersion="28" />
 
     <!-- Required for background playback foreground notification (section 14). -->
+    <!-- Playback keeps the CPU and Wi-Fi awake while playing (WAKE_MODE_NETWORK). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Android 13+ requires runtime permission to post the playback notification. -->

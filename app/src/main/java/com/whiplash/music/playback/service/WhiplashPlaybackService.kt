@@ -115,7 +115,10 @@ class WhiplashPlaybackService : MediaSessionService() {
                 /* handleAudioFocus = */ true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            // Keeps the CPU and Wi-Fi awake while playing with the screen
+            // off. LOCAL held only the CPU, so Wi-Fi could doze mid-stream
+            // and a weak connection stuttered. Released when paused.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             // Real on-disk streaming cache (section: audio caching) — a
             // resolved YouTube stream that was already played is served
             // from disk on a replay instead of re-fetching over the

@@ -90,6 +90,14 @@ class PlaybackController(
     private val radioDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var extendingQueue = false
 
+    /** A song that asked for autoplay while a lookup was running (see [maybeExtendQueueWithRecommendations]). */
+    private var extendRequestedDuring: PlayableItem.YoutubeTrack? = null
+    private var autoplayExtendJob: Job? = null
+    private var autoplayWaitingToRetry = false
+
+    /** The end-of-song fade has turned the volume down (see [fadeOutBeforeTransition]). */
+    @Volatile private var fadeOutLoweredVolume = false
+
     /** Seed-anchored radio; see [com.whiplash.music.recommend.RadioEngine]. */
     private val radioEngine = com.whiplash.music.recommend.RadioEngine(
         fetchRadio = { id, cursor -> musicSources.radioPage(id, cursor) },
@@ -273,7 +281,8 @@ class PlaybackController(
                 .collect { enabled ->
                     if (!enabled) return@collect
                     val current = _state.value.currentItem as? PlayableItem.YoutubeTrack ?: return@collect
-                    if (nextIndex() != null) return@collect // not at the end of the queue; nothing to extend
+                    // Not near the end of the queue: nothing to extend yet.
+                    if (!PlaybackRules.shouldExtend(currentIndex, queue.size, AUTOPLAY_LEAD_SONGS)) return@collect
                     maybeExtendQueueWithRecommendations(current)
                 }
         }
@@ -972,6 +981,7 @@ class PlaybackController(
             it.pause()
         }
         controller?.volume = 1f // undo any in-progress fade from the track this interrupted
+        fadeOutLoweredVolume = false
 
         // If we already have this track's high-res artwork cached (from a
         // gapless prefetch, or because it's already sitting in the
@@ -1338,54 +1348,103 @@ class PlaybackController(
     }
 
     /**
-     * YouTube-style autoplay/radio (sections 13, 22): when the currently
-     * playing track is the last one in the queue and autoplay is enabled,
-     * fetch related tracks and append them so playback continues instead
-     * of just stopping. Only triggers for the LAST queue item, not every
-     * track, so it doesn't fight with a user who deliberately queued a
-     * short, finite list and wants it to end. Deduplicates against
-     * everything already in the queue so repeats don't pile up across
-     * multiple autoplay extensions in the same session.
+     * YouTube-style autoplay/radio (sections 13, 22): when the song that
+     * just started is one of the last [AUTOPLAY_LEAD_SONGS] in the queue and
+     * autoplay is on, related songs are appended so playback continues
+     * instead of stopping. Starting one song early leaves time for a slow
+     * or failed lookup to be retried before the queue runs out; the queue
+     * the listener chose is still played in full first. Deduplicates
+     * against everything already in the queue so repeats don't pile up.
+     *
+     * A lookup that fails or finds nothing (usually a weak connection) is
+     * tried again after [AUTOPLAY_RETRY_DELAYS_MS], as long as the end of
+     * the queue hasn't changed meanwhile.
      */
     private fun maybeExtendQueueWithRecommendations(justStarted: PlayableItem.YoutubeTrack) {
         scope.launch {
             if (!settingsRepository.autoplayEnabled.first()) return@launch
             val indexOfItem = queue.indexOfFirst { it.id == justStarted.id && it.source == justStarted.source }
-            if (indexOfItem != queue.lastIndex) return@launch // not the last item; nothing to extend yet
-            if (extendingQueue) return@launch
+            if (!PlaybackRules.shouldExtend(indexOfItem, queue.size, AUTOPLAY_LEAD_SONGS)) return@launch
+            if (extendingQueue) {
+                // One lookup at a time; this one runs when it's done. A
+                // lookup only waiting to retry is dropped for the newer
+                // request, so a new queue never waits on an old one.
+                extendRequestedDuring = justStarted
+                if (autoplayWaitingToRetry) autoplayExtendJob?.cancel()
+                return@launch
+            }
             extendingQueue = true
+            extendRequestedDuring = null
+            autoplayExtendJob = coroutineContext[Job]
             try {
-                // Anchor: the last song the listener chose, never one autoplay
-                // added. Re-seeding from autoplay's own picks was a random walk
-                // that drifted (Punjabi → 80s Hindi within an hour).
-                val chosen = queue.take(indexOfItem + 1).filterIsInstance<PlayableItem.YoutubeTrack>().filter { it.id !in autoplayIds }
-                val seed = chosen.lastOrNull() ?: radioEngine.current?.seed ?: justStarted
-                val fresh = radioEngine.current?.seed?.id != seed.id
-                val snapshot = queue.toList()
-                val (session, toAdd) = withContext(radioDispatcher) {
-                    val session = radioEngine.sessionFor(seed)
-                    if (fresh) chosen.takeLast(RADIO_PROFILE_CHOSEN).forEach { if (it.id != seed.id) radioEngine.onChosen(session, it) }
-                    session to radioEngine.nextBatch(session, snapshot, MAX_AUTOPLAY_ADDITIONS)
+                for (attempt in 0..AUTOPLAY_RETRY_DELAYS_MS.size) {
+                    if (attempt > 0) {
+                        autoplayWaitingToRetry = true
+                        try {
+                            delay(AUTOPLAY_RETRY_DELAYS_MS[attempt - 1])
+                        } finally {
+                            autoplayWaitingToRetry = false
+                        }
+                        if (!settingsRepository.autoplayEnabled.first()) return@launch
+                    }
+                    when (extendQueueOnce(justStarted)) {
+                        ExtendResult.DONE, ExtendResult.STALE -> return@launch
+                        ExtendResult.RETRY -> Unit
+                    }
                 }
-                android.util.Log.i(
-                    "WhiplashRadio",
-                    "seed=${seed.title} lang=${session.profile.dominant()} +${toAdd.size}: " +
-                        toAdd.joinToString { "${it.title.take(28)}/${it.artist.take(16)}" },
-                )
-                // The queue may have been replaced while the radio was loading.
-                if (toAdd.isEmpty() || radioEngine.current !== session || queue.lastOrNull()?.id != justStarted.id) return@launch
-                autoplayIds += toAdd.map { it.id }
-                queue.addAll(toAdd)
-                trimConsumedQueueHistory()
-                _state.update { it.copy(queue = queue.toList(), currentIndex = currentIndex, autoplayIds = autoplayIds.toSet()) }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Autoplay extension is a nice-to-have; a failure here must
-                // never disrupt the track that's already playing.
             } finally {
                 extendingQueue = false
+                autoplayExtendJob = null
+                extendRequestedDuring?.let { waiting ->
+                    extendRequestedDuring = null
+                    maybeExtendQueueWithRecommendations(waiting)
+                }
             }
+        }
+    }
+
+    private enum class ExtendResult { DONE, STALE, RETRY }
+
+    /** One radio lookup and append; see [maybeExtendQueueWithRecommendations]. */
+    private suspend fun extendQueueOnce(justStarted: PlayableItem.YoutubeTrack): ExtendResult {
+        val snapshot = queue.toList()
+        val queueEnd = snapshot.lastOrNull() ?: return ExtendResult.STALE
+        // The queue was replaced, or the song is no longer near its end.
+        val index = snapshot.indexOfFirst { it.id == justStarted.id && it.source == justStarted.source }
+        if (!PlaybackRules.shouldExtend(index, snapshot.size, AUTOPLAY_LEAD_SONGS)) return ExtendResult.STALE
+        return try {
+            // Anchor: the last song the listener chose, never one autoplay
+            // added. Re-seeding from autoplay's own picks was a random walk
+            // that drifted (Punjabi → 80s Hindi within an hour).
+            val chosen = snapshot.filterIsInstance<PlayableItem.YoutubeTrack>().filter { it.id !in autoplayIds }
+            val seed = chosen.lastOrNull() ?: radioEngine.current?.seed ?: justStarted
+            val fresh = radioEngine.current?.seed?.id != seed.id
+            val (session, toAdd) = withContext(radioDispatcher) {
+                val session = radioEngine.sessionFor(seed)
+                if (fresh) chosen.takeLast(RADIO_PROFILE_CHOSEN).forEach { if (it.id != seed.id) radioEngine.onChosen(session, it) }
+                session to radioEngine.nextBatch(session, snapshot, MAX_AUTOPLAY_ADDITIONS)
+            }
+            android.util.Log.i(
+                "WhiplashRadio",
+                "seed=${seed.title} lang=${session.profile.dominant()} +${toAdd.size}: " +
+                    toAdd.joinToString { "${it.title.take(28)}/${it.artist.take(16)}" },
+            )
+            // The queue may have been replaced while the radio was loading.
+            val last = queue.lastOrNull()
+            if (radioEngine.current !== session || last?.id != queueEnd.id || last.source != queueEnd.source) return ExtendResult.STALE
+            if (toAdd.isEmpty()) return ExtendResult.RETRY
+            autoplayIds += toAdd.map { it.id }
+            queue.addAll(toAdd)
+            trimConsumedQueueHistory()
+            _state.update { it.copy(queue = queue.toList(), currentIndex = currentIndex, autoplayIds = autoplayIds.toSet()) }
+            ExtendResult.DONE
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Autoplay extension is a nice-to-have; a failure here must
+            // never disrupt the track that's already playing.
+            android.util.Log.w("WhiplashRadio", "Autoplay lookup failed", e)
+            ExtendResult.RETRY
         }
     }
 
@@ -1779,20 +1838,38 @@ class PlaybackController(
         if (generation == resolveGeneration) c.volume = 1f
     }
 
-    private suspend fun fadeOutBeforeTransition() {
-        val fadeMs = settingsRepository.crossfadeDurationMs.first()
+    /**
+     * Fades the song out over its last [fadeMs], with the volume taken from
+     * how much of the song is left rather than from a timer. So seeking
+     * back out of the last seconds, or pausing and resuming, can't leave
+     * the rest of the song quiet: the volume follows the position, and goes
+     * back to full as soon as the position is outside the fade.
+     */
+    private suspend fun fadeOutBeforeTransition(fadeMs: Long) {
         if (fadeMs <= 0) return
         val c = controller ?: return
         // A skip during the fade starts another song at full volume; stop
         // fading so this doesn't keep turning the new one down.
         val generation = resolveGeneration
-        val steps = 12
-        val stepDelay = (fadeMs / steps).coerceAtLeast(10).toLong()
-        for (i in steps downTo 0) {
-            if (generation != resolveGeneration) return
-            c.volume = i / steps.toFloat()
-            delay(stepDelay)
+        while (generation == resolveGeneration) {
+            val duration = c.duration
+            if (duration <= 0 || c.playbackState == Player.STATE_ENDED) return
+            val volume = PlaybackRules.fadeOutVolume(remainingMs = duration - c.currentPosition, fadeMs = fadeMs)
+            if (volume >= 1f) {
+                restoreVolumeAfterFadeOut()
+                return
+            }
+            fadeOutLoweredVolume = true
+            c.volume = volume
+            delay(FADE_OUT_STEP_MS)
         }
+    }
+
+    /** Full volume again, if the end-of-song fade had turned it down. */
+    private fun restoreVolumeAfterFadeOut() {
+        if (!fadeOutLoweredVolume) return
+        fadeOutLoweredVolume = false
+        controller?.volume = 1f
     }
 
     fun play() {
@@ -2175,11 +2252,19 @@ class PlaybackController(
 
         if (mode is SleepTimerMode.Duration) {
             sleepTimerJob = scope.launch {
+                // Counts only while music is playing (or loading the next
+                // song), so a pause doesn't use up the timer: 30 minutes
+                // means 30 minutes of listening.
                 var remaining = mode.totalMs
+                var lastTick = android.os.SystemClock.elapsedRealtime()
                 while (remaining > 0) {
                     delay(1000)
-                    remaining -= 1000
-                    _state.update { it.copy(sleepTimerRemainingMs = remaining.coerceAtLeast(0)) }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val s = _state.value
+                    val playing = s.isPlaying || ((s.isBuffering || s.isResolvingStream) && s.playbackError == null)
+                    remaining = PlaybackRules.sleepTimerRemaining(remaining, now - lastTick, playing)
+                    lastTick = now
+                    _state.update { it.copy(sleepTimerRemainingMs = remaining) }
                 }
                 fadeOutAndPauseForSleepTimer()
                 _state.update { it.copy(sleepTimer = null, sleepTimerRemainingMs = null) }
@@ -2300,6 +2385,7 @@ class PlaybackController(
         // The fade-out before the end left the volume down; the song is over,
         // so restoring it is silent, and a later Play isn't quiet.
         c.volume = 1f
+        fadeOutLoweredVolume = false
         val timer = _state.value.sleepTimer
         val atLastQueueItem = nextIndex() == null
         when {
@@ -2356,7 +2442,7 @@ class PlaybackController(
         lastListenTickMs = android.os.SystemClock.elapsedRealtime()
         positionTickerJob = scope.launch {
             var prefetchTriggered = false
-            var fadeOutTriggered = false
+            var fadeOutJob: Job? = null
             while (true) {
                 refreshPositionAndDuration()
                 trackListening(_state.value.currentItem)
@@ -2384,10 +2470,14 @@ class PlaybackController(
                     // entries from playIndex().
                     prefetchNeighborStreamsAndArtwork(state.currentIndex)
                 }
-                val fadeMs = settingsRepository.crossfadeDurationMs.first()
-                if (!fadeOutTriggered && fadeMs > 0 && state.durationMs > 0 && remainingMs in 0..fadeMs.toLong()) {
-                    fadeOutTriggered = true
-                    launch { fadeOutBeforeTransition() }
+                val fadeMs = settingsRepository.crossfadeDurationMs.first().toLong()
+                val inFadeWindow = fadeMs > 0 && state.durationMs > 0 && remainingMs in 0..fadeMs
+                if (inFadeWindow) {
+                    if (fadeOutJob?.isActive != true) fadeOutJob = launch { fadeOutBeforeTransition(fadeMs) }
+                } else if (fadeOutJob?.isActive != true) {
+                    // Seeked back (or crossfade switched off) after the fade
+                    // started, including while paused: back to full volume.
+                    restoreVolumeAfterFadeOut()
                 }
                 delay(500)
             }
@@ -2459,6 +2549,15 @@ class PlaybackController(
 
         /** Caps how many related tracks autoplay appends at once, to avoid an unbounded queue (section 22: "do not unexpectedly add enormous queues"). */
         const val MAX_AUTOPLAY_ADDITIONS = 10
+
+        /** Autoplay adds songs once the song starting is one of the queue's last this many. */
+        const val AUTOPLAY_LEAD_SONGS = 2
+
+        /** Waits before trying a failed autoplay lookup again. */
+        val AUTOPLAY_RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L)
+
+        /** How often the end-of-song fade updates the volume. */
+        const val FADE_OUT_STEP_MS = 80L
 
         private const val END_COMPLETED = "COMPLETED"
         private const val END_SKIPPED = "SKIPPED"
