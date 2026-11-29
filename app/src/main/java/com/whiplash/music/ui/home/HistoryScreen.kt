@@ -99,7 +99,7 @@ fun HistoryScreen(
     if (showClearConfirm) {
         GlassConfirmDialog(
             title = "Clear history?",
-            message = "This clears your recently played history, including what's shown in Speed dial. Pinned songs will stay. This can't be undone.",
+            message = "This clears your recently played history, including what's shown in Speed dial. It also clears your Monthly Replay and what autoplay has learned from your listening. Pinned songs will stay. This can't be undone.",
             onConfirm = {
                 viewModel.clearHistory()
                 showClearConfirm = false

@@ -791,7 +791,7 @@ fun HomeScreen(
     if (showClearSpeedDialConfirm) {
         com.whiplash.music.ui.theme.GlassConfirmDialog(
             title = "Clear Speed dial?",
-            message = "This clears your recently played history. Pinned songs will stay. This can't be undone.",
+            message = "This clears your recently played history. It also clears your Monthly Replay and what autoplay has learned from your listening. Pinned songs will stay. This can't be undone.",
             onConfirm = {
                 viewModel.clearHistory()
                 showClearSpeedDialConfirm = false

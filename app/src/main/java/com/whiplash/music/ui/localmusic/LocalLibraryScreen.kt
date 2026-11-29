@@ -369,13 +369,6 @@ internal fun PermissionRequestState(
 
 
 
-/** First artwork found for each album title (case-insensitive), from the song list. */
-internal fun albumArtworks(songs: List<PlayableItem.LocalTrack>): Map<String, String> =
-    songs.asSequence()
-        .filter { it.album != null && it.artworkUri != null }
-        .groupBy { it.album!!.lowercase() }
-        .mapValues { (_, list) -> list.first().artworkUri!! }
-
 /** First artwork found for each artist name (case-insensitive). */
 internal fun artistArtworks(songs: List<PlayableItem.LocalTrack>): Map<String, String> =
     songs.asSequence()
@@ -398,10 +391,9 @@ internal fun LocalArtwork(
 @Composable
 internal fun ModernAlbumGrid(
     albums: List<LocalAlbum>,
-    songs: List<PlayableItem.LocalTrack>,
+    art: Map<Long, String>,
     onAlbumClick: (LocalAlbum) -> Unit,
 ) {
-    val art = remember(songs) { albumArtworks(songs) }
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(minSize = 150.dp),
         modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceXs),
@@ -418,7 +410,7 @@ internal fun ModernAlbumGrid(
                     .semantics(mergeDescendants = true) {},
             ) {
                 LocalArtwork(
-                    uri = art[album.title.lowercase()],
+                    uri = art[album.id],
                     name = album.title,
                     fallbackIcon = Icons.Filled.Album,
                     modifier = Modifier

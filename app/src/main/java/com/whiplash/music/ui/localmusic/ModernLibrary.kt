@@ -97,6 +97,7 @@ internal fun ModernLibraryHome(
 ) {
     val songs by viewModel.songs.collectAsState()
     val albums by viewModel.albums.collectAsState()
+    val albumArt by viewModel.albumArtworks.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val inFlight by viewModel.inFlightTracks.collectAsState()
@@ -154,7 +155,7 @@ internal fun ModernLibraryHome(
         val covers = mapOf(
             LibrarySection.DOWNLOADS to downloads.mapNotNull { it.artworkUri }.distinct().take(4),
             LibrarySection.SONGS to songs.mapNotNull { it.artworkUri }.distinct().take(4),
-            LibrarySection.ALBUMS to albumArtworks(songs).values.distinct().take(4),
+            LibrarySection.ALBUMS to albumArt.values.distinct().take(4),
             LibrarySection.ARTISTS to emptyList(),
         )
         val artistFace = artistArtworks(songs).values.firstOrNull()
@@ -433,6 +434,7 @@ internal fun LibrarySectionPage(
 ) {
     val songs by viewModel.songs.collectAsState()
     val albums by viewModel.albums.collectAsState()
+    val albumArt by viewModel.albumArtworks.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val inFlight by viewModel.inFlightTracks.collectAsState()
@@ -533,7 +535,7 @@ internal fun LibrarySectionPage(
                 defaultSortLabel = "Library order",
                 emptyContent = { EmptyLibraryState(onRescan = viewModel::rescan) },
             )
-            section == LibrarySection.ALBUMS -> ModernAlbumGrid(albums, songs, onAlbumClick)
+            section == LibrarySection.ALBUMS -> ModernAlbumGrid(albums, albumArt, onAlbumClick)
             else -> ModernArtistList(artists, songs, onArtistClick)
         }
     }

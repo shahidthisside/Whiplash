@@ -19,7 +19,25 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY addedAtEpochMs DESC")
     fun observeAll(): Flow<List<FavoriteEntity>>
 
-    @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE trackId = :trackId AND source = :source)")
+    /**
+     * Whether [trackId] is a favorite. A downloaded song's id is the
+     * YouTube video id it came from, so YOUTUBE and DOWNLOAD count as the
+     * same song (as in [PinnedDao.observeIsPinned]): liking it streamed and
+     * then seeing it in Downloads shows the heart filled in both places.
+     * LOCAL is a different id namespace and is never mixed with them.
+     */
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM favorites
+            WHERE trackId = :trackId
+              AND (
+                (:source = 'LOCAL' AND source = 'LOCAL')
+                OR (:source != 'LOCAL' AND source IN ('YOUTUBE', 'DOWNLOAD'))
+              )
+        )
+        """
+    )
     fun observeIsFavorite(trackId: String, source: MediaSource): Flow<Boolean>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -36,6 +54,16 @@ interface FavoriteDao {
     @Query("DELETE FROM favorites")
     suspend fun clearAll()
 
-    @Query("DELETE FROM favorites WHERE trackId = :trackId AND source = :source")
+    /** Removes [trackId] from favorites; YOUTUBE and DOWNLOAD rows together, as in [observeIsFavorite]. */
+    @Query(
+        """
+        DELETE FROM favorites
+        WHERE trackId = :trackId
+          AND (
+            (:source = 'LOCAL' AND source = 'LOCAL')
+            OR (:source != 'LOCAL' AND source IN ('YOUTUBE', 'DOWNLOAD'))
+          )
+        """
+    )
     suspend fun remove(trackId: String, source: MediaSource)
 }

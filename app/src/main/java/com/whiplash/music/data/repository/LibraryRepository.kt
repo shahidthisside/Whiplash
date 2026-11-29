@@ -162,10 +162,12 @@ class LibraryRepository(
      * cache is rebuilt from Replay's own snapshot so it still plays.
      */
     suspend fun resolveReplayTracks(stats: List<com.whiplash.music.domain.model.ReplayTrackStat>): List<PlayableItem> {
+        // Keyed like favorites, since a removed download now resolves to
+        // the streamed song (DOWNLOAD and YOUTUBE are the same song).
         val resolved = kotlinx.coroutines.flow.flowOf(stats.map { it.trackId to it.source }).flatMapResolve().first()
-            .associateBy { "${it.source}:${it.id}" }
+            .associateBy { favoriteKey(it.id, it.source) }
         return stats.mapNotNull { stat ->
-            resolved["${stat.source}:${stat.trackId}"] ?: if (stat.source == MediaSource.LOCAL) {
+            resolved[favoriteKey(stat.trackId, stat.source)] ?: if (stat.source == MediaSource.LOCAL) {
                 null
             } else {
                 PlayableItem.YoutubeTrack(
@@ -207,8 +209,15 @@ class LibraryRepository(
         pinnedDao.remove(item.id, item.source.toEntity())
     }
 
+    /**
+     * Favorites, newest first. A song liked once streamed and once from its
+     * download is one favorite: only its most recent row is shown.
+     */
     fun observeFavorites(): Flow<List<PlayableItem>> =
-        favoriteDao.observeAll().map { it.map { fav -> fav.trackId to fav.source.toDomain() } }.flatMapResolve()
+        favoriteDao.observeAll()
+            .map { it.map { fav -> fav.trackId to fav.source.toDomain() } }
+            .flatMapResolve()
+            .map { it.distinctBy { item -> favoriteKey(item.id, item.source) } }
 
     fun observeIsFavorite(item: PlayableItem): Flow<Boolean> =
         favoriteDao.observeIsFavorite(item.id, item.source.toEntity())
@@ -255,7 +264,12 @@ class LibraryRepository(
 
     /** Tracks pinned to the Home screen's Speed dial grid (section 31), most-recently-pinned first. */
     fun observePinned(): Flow<List<PlayableItem>> =
-        pinnedDao.observeAll().map { it.map { p -> p.trackId to p.source.toDomain() } }.flatMapResolve()
+        pinnedDao.observeAll()
+            .map { it.map { p -> p.trackId to p.source.toDomain() } }
+            .flatMapResolve()
+            // A removed download now shows as the streamed song, so a song
+            // pinned both ways must appear once (Speed dial keys tiles by it).
+            .map { it.distinctBy { item -> favoriteKey(item.id, item.source) } }
 
     fun observeIsPinned(item: PlayableItem): Flow<Boolean> =
         pinnedDao.observeIsPinned(item.id, item.source.toEntity())
@@ -424,15 +438,44 @@ class LibraryRepository(
     fun observeDownloadedIds(): Flow<Set<String>> = downloadDao.observeCompletedIds().map { it.toSet() }
 
     suspend fun removeDownload(id: String, filePath: String) {
+        downloadDao.getById(id)?.let { rememberDownloadedSong(it) }
         runCatching { java.io.File(filePath).delete() }
         downloadDao.delete(id)
+    }
+
+    /**
+     * Keeps a downloaded song's details in the song cache, so favorites,
+     * playlists and History can still show it as a streamed song after the
+     * download is removed. An existing entry (with its online cover) is
+     * left as it is; the download's own cover is a local file that's
+     * deleted with it, so it isn't used.
+     */
+    suspend fun rememberDownloadedSong(download: com.whiplash.music.data.local.entity.DownloadEntity) {
+        runCatching {
+            if (songDao.getById(download.id) != null) return
+            songDao.upsert(
+                SongEntity(
+                    id = download.id,
+                    title = download.title,
+                    artist = download.artist,
+                    album = download.album,
+                    artworkUrl = null,
+                    durationMs = download.durationMs,
+                    albumId = null,
+                    artistId = null,
+                    cachedAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        }
     }
 
     /** Resolves a list of (trackId, source) pairs into displayable [PlayableItem]s, silently dropping any that no longer resolve. */
     private fun Flow<List<Pair<String, MediaSource>>>.flatMapResolve(): Flow<List<PlayableItem>> = map { refs ->
         if (refs.isEmpty()) return@map emptyList()
 
-        val youtubeIds = refs.filter { it.second == MediaSource.YOUTUBE }.map { it.first }
+        // DOWNLOAD ids are YouTube ids too: their song details are also read,
+        // so a liked or playlisted download still shows once its file is removed.
+        val youtubeIds = refs.filter { it.second == MediaSource.YOUTUBE || it.second == MediaSource.DOWNLOAD }.map { it.first }.distinct()
         val localIds = refs.filter { it.second == MediaSource.LOCAL }.mapNotNull { it.first.toLongOrNull() }
         val downloadIds = refs.filter { it.second == MediaSource.DOWNLOAD }.map { it.first }
 
@@ -458,18 +501,20 @@ class LibraryRepository(
             emptyMap()
         }
 
+        fun streamed(id: String) = songs[id]?.let {
+            PlayableItem.YoutubeTrack(
+                id = it.id,
+                title = it.title,
+                artist = it.artist,
+                album = it.album,
+                artworkUri = it.artworkUrl,
+                durationMs = it.durationMs,
+            )
+        }
+
         refs.mapNotNull { (id, source) ->
             when (source) {
-                MediaSource.YOUTUBE -> songs[id]?.let {
-                    PlayableItem.YoutubeTrack(
-                        id = it.id,
-                        title = it.title,
-                        artist = it.artist,
-                        album = it.album,
-                        artworkUri = it.artworkUrl,
-                        durationMs = it.durationMs,
-                    )
-                }
+                MediaSource.YOUTUBE -> streamed(id)
                 MediaSource.LOCAL -> localSongs[id]?.let {
                     PlayableItem.LocalTrack(
                         id = it.mediaStoreId.toString(),
@@ -483,6 +528,9 @@ class LibraryRepository(
                         mediaStoreUri = it.uri,
                     )
                 }
+                // The downloaded file while it exists; once it's removed, the
+                // same song streamed. It used to disappear from Favorites,
+                // playlists and History instead, with nothing telling you why.
                 MediaSource.DOWNLOAD -> downloads[id]?.let {
                     PlayableItem.DownloadedTrack(
                         id = it.id,
@@ -493,7 +541,7 @@ class LibraryRepository(
                         durationMs = it.durationMs,
                         fileUri = it.filePath,
                     )
-                }
+                } ?: streamed(id)
             }
         }
     }
@@ -515,5 +563,12 @@ class LibraryRepository(
     }
 }
 
-/** Identity of a favorite across sources ("YOUTUBE:abc", "LOCAL:42"). */
-fun favoriteKey(id: String, source: com.whiplash.music.domain.model.MediaSource): String = "${source.name}:$id"
+/**
+ * Identity of a favorite across sources ("YOUTUBE:abc", "LOCAL:42"). A
+ * download has the YouTube id it came from, so DOWNLOAD and YOUTUBE give
+ * the same key: one song, whichever way it was liked.
+ */
+fun favoriteKey(id: String, source: com.whiplash.music.domain.model.MediaSource): String {
+    val same = if (source == com.whiplash.music.domain.model.MediaSource.DOWNLOAD) com.whiplash.music.domain.model.MediaSource.YOUTUBE else source
+    return "${same.name}:$id"
+}

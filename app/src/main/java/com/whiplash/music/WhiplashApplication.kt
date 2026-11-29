@@ -252,7 +252,10 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
     }
 
     val downloadManager: com.whiplash.music.data.download.DownloadManager by lazy {
-        com.whiplash.music.data.download.DownloadManager(this, playbackManager, database.downloadDao(), downloadOkHttpClient, settingsRepository)
+        com.whiplash.music.data.download.DownloadManager(
+            this, playbackManager, database.downloadDao(), downloadOkHttpClient, settingsRepository,
+            rememberSong = { libraryRepository.rememberDownloadedSong(it) },
+        )
     }
 
     /** Saves downloaded songs to the phone's Download/Whiplash folder. */

@@ -68,6 +68,12 @@ class DownloadManager(
     private val downloadDao: DownloadDao,
     private val okHttpClient: OkHttpClient,
     private val settingsRepository: com.whiplash.music.data.repository.SettingsRepository? = null,
+    /**
+     * Keeps a download's song details in the song cache (see
+     * [com.whiplash.music.data.repository.LibraryRepository.rememberDownloadedSong]),
+     * so a liked or playlisted download still shows after it's removed.
+     */
+    private val rememberSong: suspend (DownloadEntity) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -407,20 +413,20 @@ class DownloadManager(
         // don't leave a COMPLETED row pointing at nothing.
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!audioFile.exists()) return
-        downloadDao.upsert(
-            DownloadEntity(
-                id = track.id,
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                artworkPath = artworkPath,
-                durationMs = track.durationMs,
-                filePath = audioFile.absolutePath,
-                fileSizeBytes = audioFile.length(),
-                status = DownloadStatus.COMPLETED,
-                downloadedAtEpochMs = System.currentTimeMillis(),
-            ),
+        val entity = DownloadEntity(
+            id = track.id,
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            artworkPath = artworkPath,
+            durationMs = track.durationMs,
+            filePath = audioFile.absolutePath,
+            fileSizeBytes = audioFile.length(),
+            status = DownloadStatus.COMPLETED,
+            downloadedAtEpochMs = System.currentTimeMillis(),
         )
+        downloadDao.upsert(entity)
+        runCatching { rememberSong(entity) }
     }
 
     /**
@@ -518,6 +524,7 @@ class DownloadManager(
         cancelDownload(id)
         val entity = downloadDao.getById(id)
         if (entity != null) {
+            runCatching { rememberSong(entity) }
             runCatching { File(entity.filePath).delete() }
             entity.artworkPath?.let { runCatching { File(it).delete() } }
         }
@@ -545,6 +552,7 @@ class DownloadManager(
         activeDownloads.keys.toList().forEach { cancelDownload(it) }
         val all = downloadDao.getAll()
         all.forEach { entity ->
+            if (entity.status == DownloadStatus.COMPLETED) runCatching { rememberSong(entity) }
             runCatching { File(entity.filePath).delete() }
             entity.artworkPath?.let { runCatching { File(it).delete() } }
         }
@@ -602,6 +610,7 @@ class DownloadManager(
         // the track again.
         rows.filter { it.status == DownloadStatus.COMPLETED && !File(it.filePath).exists() }
             .forEach { orphanRow ->
+                runCatching { rememberSong(orphanRow) }
                 orphanRow.artworkPath?.let { runCatching { File(it).delete() } }
                 downloadDao.delete(orphanRow.id)
             }

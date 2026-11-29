@@ -42,6 +42,14 @@ class LocalLibraryRepository(
     fun search(query: String): Flow<List<PlayableItem.LocalTrack>> =
         localSongDao.search(query).map { it.map(LocalSongEntity::toDomain) }
 
+    /**
+     * A cover for each album, by album id: its first song's artwork. Keyed
+     * by id, not title, so two albums with the same name (two "Greatest
+     * Hits") each show their own cover.
+     */
+    fun observeAlbumArtworks(): Flow<Map<Long, String>> =
+        localSongDao.observeAll().map { songs -> albumArtworksById(songs) }
+
     fun observeAlbums(): Flow<List<LocalAlbum>> =
         localAlbumDao.observeAll().map { albums ->
             albums.map { LocalAlbum(id = it.albumId, title = it.title, artist = it.artist, songCount = it.songCount, year = it.year) }
@@ -116,6 +124,16 @@ class LocalLibraryRepository(
          */
         const val SQLITE_MAX_VARIABLES = 900
     }
+}
+
+/** The first song's artwork for each album id (songs without an album id are skipped). */
+internal fun albumArtworksById(songs: List<LocalSongEntity>): Map<Long, String> {
+    val art = LinkedHashMap<Long, String>()
+    songs.forEach { song ->
+        val albumId = song.albumId ?: return@forEach
+        if (albumId !in art) art[albumId] = com.whiplash.music.domain.model.localArtworkUri(song.mediaStoreId.toString())
+    }
+    return art
 }
 
 private fun LocalSongEntity.toDomain(): PlayableItem.LocalTrack = PlayableItem.LocalTrack(

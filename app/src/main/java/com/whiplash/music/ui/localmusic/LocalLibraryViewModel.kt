@@ -65,6 +65,10 @@ class LocalLibraryViewModel(
     val albums: StateFlow<List<LocalAlbum>> =
         repository.observeAlbums().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Each album's cover, by album id (see [LocalLibraryRepository.observeAlbumArtworks]). */
+    val albumArtworks: StateFlow<Map<Long, String>> =
+        repository.observeAlbumArtworks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     val artists: StateFlow<List<LocalArtist>> =
         repository.observeArtists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

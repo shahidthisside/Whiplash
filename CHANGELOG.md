@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - If the phone's music list couldn't be read, the library was emptied. It now keeps the songs it had.
   - After you allow access to music in Android settings, the library refreshes when you come back.
   - A cover that failed to load once no longer stays blank until the app restarts.
+  - Two albums with the same name showed the same cover in Albums. Each album now shows its own.
 - Playback:
   - With crossfade on, seeking back or pausing during the fade at the end of a song left the rest of it quiet. The fade now follows the song's position, so the volume comes back as soon as you seek out of it.
   - The sleep timer now counts only while music plays. A pause no longer uses it up.
@@ -70,12 +71,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Downloads:
   - Cancelling and restarting a download quickly could break it, or mark a cancelled song as downloaded.
   - Tags in downloaded files now follow the MP4 format exactly, so other players read them.
+  - Removing a download also removed the song from Favorites and playlists. It now stays, and plays by streaming.
+  - A song liked both as a download and streamed showed twice in Favorites. It now shows once, and its heart is filled either way.
 - Import:
   - Long Spotify playlists could stop part way.
   - Matching no longer runs on the main thread, so the app doesn't stutter during an import.
   - Leaving the screen during an import could leave an empty playlist.
   - Leaving search or an import now stops its network requests straight away.
   - The list of songs to review after an import could lose entries when the app started.
+- Clearing history now says it also clears Monthly Replay and what autoplay has learned.
 - Reset recommendations could bring back some of what it had forgotten.
 - Opening the app after a few hours showed empty Speed dial tiles until the covers downloaded again. Covers already seen now show straight away, even offline. They're kept in a 200 MB cache, and the oldest go first when it's full.
 - YouTube Music search recovers by itself after a failed version lookup.
