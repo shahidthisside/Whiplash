@@ -89,6 +89,8 @@ fun LyricsBody(
     modifier: Modifier = Modifier,
     offsetMs: Long = 0L,
     blurUnfocused: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
 ) {
     // Keep the screen on only while lyrics are on screen and the song is
     // playing: the display otherwise times out mid-verse while someone is
@@ -109,11 +111,15 @@ fun LyricsBody(
                 // The raw error (host names, IP addresses) means nothing to a
                 // listener; the lookup is tried again next time.
                 subtitle = "Check your connection and try again.",
+                onRetry = onRetry,
+                onSearch = onSearch,
             )
             LyricsResult.Unavailable -> MessageState(
                 icon = Icons.Filled.MusicOff,
                 title = "Lyrics unavailable",
                 subtitle = "No lyrics were found for this song.",
+                onRetry = onRetry,
+                onSearch = onSearch,
             )
         }
     }
@@ -130,7 +136,13 @@ private fun LoadingState() {
 }
 
 @Composable
-private fun MessageState(icon: ImageVector, title: String, subtitle: String) {
+private fun MessageState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onRetry: (() -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
+) {
     Box(
         modifier = Modifier.fillMaxSize().padding(horizontal = LYRICS_SIDE_PADDING),
         contentAlignment = Alignment.Center,
@@ -140,6 +152,20 @@ private fun MessageState(icon: ImageVector, title: String, subtitle: String) {
             androidx.compose.foundation.layout.Spacer(Modifier.padding(top = GlassTokens.spaceMd))
             Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = WhiplashColors.textPrimary)
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = WhiplashColors.textSecondary, textAlign = TextAlign.Center)
+            if (onRetry != null || onSearch != null) {
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(top = GlassTokens.spaceLg))
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(GlassTokens.spaceSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onRetry != null) com.whiplash.music.ui.theme.GlassButton(text = "Try again", onClick = onRetry)
+                    if (onSearch != null) {
+                        androidx.compose.material3.TextButton(onClick = onSearch) {
+                            Text("Search lyrics", color = WhiplashColors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
         }
     }
 }

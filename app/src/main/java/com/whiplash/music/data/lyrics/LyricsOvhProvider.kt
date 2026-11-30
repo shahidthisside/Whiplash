@@ -57,25 +57,11 @@ class LyricsOvhProvider(client: OkHttpClient) : LyricsProvider {
         private const val BASE_URL = "https://api.lyrics.ovh/v1"
         private val USER_AGENT = com.whiplash.music.domain.model.AppIdentity.userAgent(com.whiplash.music.BuildConfig.VERSION_NAME)
 
-        private val BRACKETS = Regex("""[(\[][^)\]]*[)\]]""")
-        private val FEAT = Regex("""\s+(feat\.?|ft\.?|featuring)\s+.*$""", RegexOption.IGNORE_CASE)
-        private val DASH_SUFFIX = Regex("""\s+-\s+(official|lyric|lyrics|audio|video|remaster).*$""", RegexOption.IGNORE_CASE)
-
-        /** Drops "(Official Video)", "[Remastered]", "feat. X" and similar suffixes. Visible for testing. */
-        internal fun cleanTitle(title: String): String = title
-            .replace(BRACKETS, " ")
-            .replace(DASH_SUFFIX, "")
-            .replace(FEAT, "")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        /** See [LyricsQuery.cleanTitle]. Visible for testing. */
+        internal fun cleanTitle(title: String): String = LyricsQuery.cleanTitle(title)
 
         /** First credited artist only: the API matches one exact name. Visible for testing. */
-        internal fun primaryArtist(artist: String): String = artist
-            .split(',', '&', '/', ';')
-            .first()
-            .replace(FEAT, "")
-            .replace(Regex("""\s+-\s+Topic$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+        internal fun primaryArtist(artist: String): String = LyricsQuery.primaryArtist(artist)
 
         /** CRLF → LF, drop the French header line the API sometimes prepends, collapse 3+ blank lines. */
         internal fun normalizeLyrics(raw: String): String = raw

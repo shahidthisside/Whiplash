@@ -6,6 +6,14 @@ package com.whiplash.music.ui.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.whiplash.music.data.lyrics.LyricsCache
+import com.whiplash.music.data.lyrics.LyricsCandidate
+import com.whiplash.music.data.lyrics.LyricsQuery
+import com.whiplash.music.data.lyrics.LyricsSearchState
+import com.whiplash.music.playback.provider.lrclib.LrcLibProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import com.whiplash.music.data.lyrics.LyricsLookup
 import com.whiplash.music.data.lyrics.LyricsProviderChain
 import com.whiplash.music.domain.model.LyricsResult
@@ -38,7 +46,11 @@ class LyricsViewModel(
     private val settingsRepository: com.whiplash.music.data.repository.SettingsRepository,
     private val lyricOffsetStore: com.whiplash.music.data.repository.LyricOffsetStore,
     private val lyricsCache: LyricsCache,
+    private val lrcLib: LrcLibProvider? = null,
 ) : ViewModel() {
+
+    /** Bumped by [retry] and [useCandidate] to look the current song up again. */
+    private val reload = MutableStateFlow(0)
 
     /** Current lookup (result + which provider found it); null while loading or with nothing playing. */
     private val lookup: StateFlow<LyricsLookup?> = kotlinx.coroutines.flow.combine(
@@ -46,17 +58,20 @@ class LyricsViewModel(
             .map { it.currentItem }
             .distinctUntilChanged { old, new -> trackKey(old) == trackKey(new) },
         settingsRepository.lyricsSource.distinctUntilChanged(),
-    ) { item, source -> item to source }
+        reload,
+    ) { item, source, _ -> item to source }
         .flatMapLatest { (item, source) ->
             if (item == null) {
                 flowOf<LyricsLookup?>(null)
             } else {
                 // The source preference is part of the key, so switching providers
                 // shows that provider's answer rather than a cached one from another.
-                val key = "${source.name}:${item.source}:${item.id}"
+                val key = LyricsQuery.cacheKey(source, item.source, item.id)
+                val manualKey = LyricsQuery.manualKey(item.source, item.id)
                 kotlinx.coroutines.flow.flow<LyricsLookup?> {
                     // Memory hit is instant; a disk hit is a small GZIP read, off the main thread.
-                    val cached = withContext(Dispatchers.IO) { lyricsCache.get(key) }
+                    // Lyrics the listener picked in Search lyrics win over any lookup.
+                    val cached = withContext(Dispatchers.IO) { lyricsCache.get(manualKey) ?: lyricsCache.get(key) }
                     if (cached != null) {
                         emit(cached)
                     } else {
@@ -97,6 +112,63 @@ class LyricsViewModel(
     fun resetLyricOffset() {
         val id = controller.state.value.currentItem?.id ?: return
         lyricOffsetStore.setOffset(id, 0L)
+    }
+
+    private val _search = MutableStateFlow<LyricsSearchState>(LyricsSearchState.Idle)
+
+    /** Search lyrics results for the sheet. */
+    val search: StateFlow<LyricsSearchState> = _search
+    private var searchJob: Job? = null
+
+    /** The current song's title and first artist, cleaned, to fill in the search fields. */
+    fun suggestedQuery(): Pair<String, String> {
+        val item = controller.state.value.currentItem ?: return "" to ""
+        return LyricsQuery.cleanTitle(item.title) to LyricsQuery.primaryArtist(item.artist)
+    }
+
+    /** Forgets the current song's saved result and looks it up again. */
+    fun retry() {
+        val item = controller.state.value.currentItem ?: return
+        viewModelScope.launch {
+            val source = settingsRepository.lyricsSource.first()
+            withContext(Dispatchers.IO) { lyricsCache.remove(LyricsQuery.cacheKey(source, item.source, item.id)) }
+            reload.update { it + 1 }
+        }
+    }
+
+    /** Searches LRCLIB for [title] and [artist]; results land in [search]. */
+    fun searchLyrics(title: String, artist: String) {
+        val provider = lrcLib ?: return
+        searchJob?.cancel()
+        if (title.isBlank()) {
+            _search.value = LyricsSearchState.Results(emptyList())
+            return
+        }
+        _search.value = LyricsSearchState.Loading
+        searchJob = viewModelScope.launch {
+            _search.value = try {
+                LyricsSearchState.Results(provider.search(title, artist))
+            } catch (e: java.io.IOException) {
+                LyricsSearchState.Failed
+            }
+        }
+    }
+
+    /** Uses [candidate] for the current song from now on, and closes the search. */
+    fun useCandidate(candidate: LyricsCandidate) {
+        val item = controller.state.value.currentItem ?: return
+        val lookup = LyricsLookup(candidate.result, com.whiplash.music.data.lyrics.LyricsSourcePreference.LRCLIB.name)
+        clearSearch()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { lyricsCache.put(LyricsQuery.manualKey(item.source, item.id), lookup) }
+            reload.update { it + 1 }
+        }
+    }
+
+    /** Closes the search and drops its results. */
+    fun clearSearch() {
+        searchJob?.cancel()
+        _search.value = LyricsSearchState.Idle
     }
 
     private fun trackKey(item: PlayableItem?): String? = item?.let { "${it.source}:${it.id}" }

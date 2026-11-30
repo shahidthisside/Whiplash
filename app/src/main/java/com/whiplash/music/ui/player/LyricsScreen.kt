@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
@@ -105,8 +106,19 @@ fun LyricsScreen(
     onResetOffset: () -> Unit = {},
     showLyricStrip: Boolean = true,
     onSetLyricStrip: (Boolean) -> Unit = {},
+    search: com.whiplash.music.data.lyrics.LyricsSearchState = com.whiplash.music.data.lyrics.LyricsSearchState.Idle,
+    actions: LyricsActions? = null,
 ) {
     BackHandler(onBack = onClose)
+    var searchOpen by remember { mutableStateOf(false) }
+    val openSearch: (() -> Unit)? = actions?.let { { searchOpen = true } }
+    // A new song closes the search: its results were for the last one.
+    androidx.compose.runtime.LaunchedEffect(item.source, item.id) {
+        if (searchOpen) {
+            searchOpen = false
+            actions?.onCloseSearch?.invoke()
+        }
+    }
     val reduceMotion = com.whiplash.music.ui.common.isReducedMotionEnabled()
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
@@ -185,6 +197,7 @@ fun LyricsScreen(
                 onResetOffset = onResetOffset,
                 showLyricStrip = showLyricStrip,
                 onSetLyricStrip = onSetLyricStrip,
+                onSearch = openSearch,
             )
             LyricsBody(
                 result = lyrics,
@@ -193,6 +206,8 @@ fun LyricsScreen(
                 onSeekTo = onSeekTo,
                 offsetMs = offsetMs,
                 blurUnfocused = blurUnfocused,
+                onRetry = actions?.onRetry,
+                onSearch = openSearch,
                 modifier = Modifier
                     .weight(1f)
                     .fadingEdges(),
@@ -205,6 +220,16 @@ fun LyricsScreen(
                 onOpenPlayer = onClose,
             )
         }
+    }
+    if (searchOpen && actions != null) {
+        LyricsSearchSheet(
+            state = search,
+            actions = actions,
+            onDismiss = {
+                searchOpen = false
+                actions.onCloseSearch()
+            },
+        )
     }
 }
 
@@ -234,8 +259,13 @@ private fun LyricsTopBar(
     onResetOffset: () -> Unit,
     showLyricStrip: Boolean,
     onSetLyricStrip: (Boolean) -> Unit,
+    onSearch: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val synced = lyrics is LyricsResult.Synced
+    // Search is offered once a lookup has finished, so a wrong or missing
+    // result can be replaced; timing and the player line need synced lyrics.
+    val hasMenu = synced || (onSearch != null && lyrics != null)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -252,41 +282,53 @@ private fun LyricsTopBar(
             color = WhiplashColors.textPrimary,
             modifier = Modifier.weight(1f).padding(start = GlassTokens.spaceXs),
         )
-        // Timing and the player's lyric line only apply to synced lyrics.
-        if (lyrics is LyricsResult.Synced) {
+        if (hasMenu) {
             PlainIconButton(contentDescription = "Lyrics options", onClick = { menuOpen = true }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = null, tint = WhiplashColors.textPrimary)
             }
         }
     }
-    if (menuOpen && lyrics is LyricsResult.Synced) {
+    if (menuOpen && hasMenu) {
         // Same sheet and row style as the player's own ⋯ menu.
         GlassSheet(onDismissRequest = { menuOpen = false }) {
-            LyricsOptionRow(
-                icon = Icons.Filled.Timer,
-                label = "Lyrics timing",
-                subtitle = if (offsetMs == 0L) "In sync with the song" else "Tap the value to reset",
-            ) {
-                LyricOffsetControl(offsetMs, onAdjustOffset, onResetOffset)
+            if (onSearch != null) {
+                LyricsOptionRow(
+                    icon = Icons.Filled.Search,
+                    label = "Search lyrics",
+                    subtitle = "Wrong or missing? Pick them from LRCLIB",
+                    modifier = Modifier.clickable(role = Role.Button) {
+                        menuOpen = false
+                        onSearch()
+                    },
+                ) {}
             }
-            LyricsOptionRow(
-                icon = Icons.Filled.Subtitles,
-                label = "Lyric line on player",
-                subtitle = "Show the current line above the seek bar",
-                modifier = Modifier
-                    .toggleable(value = showLyricStrip, role = Role.Switch, onValueChange = onSetLyricStrip),
-            ) {
-                Switch(
-                    checked = showLyricStrip,
-                    onCheckedChange = null,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = WhiplashColors.onAccent,
-                        checkedTrackColor = WhiplashColors.accent,
-                        uncheckedThumbColor = WhiplashColors.textSecondary,
-                        uncheckedTrackColor = WhiplashColors.surfaceGlass,
-                        uncheckedBorderColor = WhiplashColors.glassBorderStrong,
-                    ),
-                )
+            if (synced) {
+                LyricsOptionRow(
+                    icon = Icons.Filled.Timer,
+                    label = "Lyrics timing",
+                    subtitle = if (offsetMs == 0L) "In sync with the song" else "Tap the value to reset",
+                ) {
+                    LyricOffsetControl(offsetMs, onAdjustOffset, onResetOffset)
+                }
+                LyricsOptionRow(
+                    icon = Icons.Filled.Subtitles,
+                    label = "Lyric line on player",
+                    subtitle = "Show the current line above the seek bar",
+                    modifier = Modifier
+                        .toggleable(value = showLyricStrip, role = Role.Switch, onValueChange = onSetLyricStrip),
+                ) {
+                    Switch(
+                        checked = showLyricStrip,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = WhiplashColors.onAccent,
+                            checkedTrackColor = WhiplashColors.accent,
+                            uncheckedThumbColor = WhiplashColors.textSecondary,
+                            uncheckedTrackColor = WhiplashColors.surfaceGlass,
+                            uncheckedBorderColor = WhiplashColors.glassBorderStrong,
+                        ),
+                    )
+                }
             }
             Spacer(Modifier.height(GlassTokens.spaceSm))
         }

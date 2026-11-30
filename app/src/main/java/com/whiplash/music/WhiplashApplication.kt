@@ -217,6 +217,17 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         com.whiplash.music.data.lyrics.LyricsCache(java.io.File(cacheDir, "lyrics"))
     }
 
+    /** Saves a song's lyrics when it finishes downloading (respects Wi-Fi-only downloads). */
+    val lyricsPrefetcher: com.whiplash.music.data.lyrics.LyricsPrefetcher by lazy {
+        com.whiplash.music.data.lyrics.LyricsPrefetcher(
+            chain = lyricsProviderChain,
+            cache = lyricsCache,
+            preference = { settingsRepository.lyricsSource.first() },
+            wifiOnly = { settingsRepository.downloadWifiOnly.first() },
+            isMetered = { settingsRepository.isActiveNetworkMetered() },
+        )
+    }
+
     val lyricOffsetStore: com.whiplash.music.data.repository.LyricOffsetStore by lazy {
         com.whiplash.music.data.repository.LyricOffsetStore(this)
     }
@@ -255,6 +266,7 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         com.whiplash.music.data.download.DownloadManager(
             this, playbackManager, database.downloadDao(), downloadOkHttpClient, settingsRepository,
             rememberSong = { libraryRepository.rememberDownloadedSong(it) },
+            prefetchLyrics = { lyricsPrefetcher.prefetch(it.id, it.title, it.artist, it.durationMs) },
         )
     }
 

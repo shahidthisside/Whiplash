@@ -334,10 +334,20 @@ private fun WhiplashApp() {
     )
     val playbackState by playerViewModel.state.collectAsState()
     val lyricsViewModel: com.whiplash.music.ui.player.LyricsViewModel = viewModel(
-        factory = com.whiplash.music.ui.player.LyricsViewModelFactory(app.playbackController, app.lyricsProviderChain, app.settingsRepository, app.lyricOffsetStore, app.lyricsCache),
+        factory = com.whiplash.music.ui.player.LyricsViewModelFactory(app.playbackController, app.lyricsProviderChain, app.settingsRepository, app.lyricOffsetStore, app.lyricsCache, app.lrcLibProvider),
     )
     val lyrics by lyricsViewModel.lyrics.collectAsState()
     val lyricOffsetMs by lyricsViewModel.lyricOffsetMs.collectAsState()
+    val lyricsSearch by lyricsViewModel.search.collectAsState()
+    val lyricsActions = remember(lyricsViewModel) {
+        com.whiplash.music.ui.player.LyricsActions(
+            onRetry = lyricsViewModel::retry,
+            suggestedQuery = lyricsViewModel::suggestedQuery,
+            onSearch = lyricsViewModel::searchLyrics,
+            onPick = lyricsViewModel::useCandidate,
+            onCloseSearch = lyricsViewModel::clearSearch,
+        )
+    }
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     // Bumped when the Library tab is tapped again, to close an album/artist page.
@@ -1123,6 +1133,8 @@ private fun WhiplashApp() {
                         lyricOffsetMs = lyricOffsetMs,
                         onAdjustLyricOffset = lyricsViewModel::adjustLyricOffset,
                         onResetLyricOffset = lyricsViewModel::resetLyricOffset,
+                        lyricsSearch = lyricsSearch,
+                        lyricsActions = lyricsActions,
                         playbackSpeed = playbackSpeed,
                         onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
                         onPreviewPlaybackSpeed = playerViewModel::previewPlaybackSpeed,

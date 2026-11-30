@@ -122,6 +122,8 @@ fun FullPlayerScreen(
     lyricOffsetMs: Long = 0L,
     onAdjustLyricOffset: (Long) -> Unit = {},
     onResetLyricOffset: () -> Unit = {},
+    lyricsSearch: com.whiplash.music.data.lyrics.LyricsSearchState = com.whiplash.music.data.lyrics.LyricsSearchState.Idle,
+    lyricsActions: LyricsActions? = null,
     onLyricsSheetOpened: () -> Unit = {},
     playbackSpeed: Float = 1.0f,
     onSetPlaybackSpeed: (Float) -> Unit = {},
@@ -714,6 +716,8 @@ fun FullPlayerScreen(
             onResetOffset = onResetLyricOffset,
             showLyricStrip = showLyricStrip,
             onSetLyricStrip = onSetLyricStrip,
+            search = lyricsSearch,
+            actions = lyricsActions,
         )
     }
     }

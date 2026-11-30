@@ -4,7 +4,9 @@
 package com.whiplash.music.playback.provider.lrclib
 
 import android.util.Log
+import com.whiplash.music.data.lyrics.LyricsCandidate
 import com.whiplash.music.data.lyrics.LyricsProvider
+import com.whiplash.music.data.lyrics.LyricsQuery
 import com.whiplash.music.data.lyrics.LyricsSourcePreference
 import com.whiplash.music.domain.model.LrcParser
 import com.whiplash.music.domain.model.LyricLine
@@ -41,9 +43,18 @@ class LrcLibProvider(
 
     override suspend fun getLyrics(title: String, artist: String, durationMs: Long): LyricsResult =
         withContext(Dispatchers.IO) {
+            // YouTube titles carry "(Official Video)", "(feat. X)" and similar,
+            // which LRCLIB's exact lookup won't match, so the cleaned title and
+            // first artist are tried next. Without a duration to pin the
+            // version, a cleaned exact lookup could return the original of a
+            // remix, so it's skipped and left to the checked search.
+            val cleanTitle = LyricsQuery.cleanTitle(title)
+            val cleanArtist = LyricsQuery.primaryArtist(artist).ifEmpty { artist }
+            val cleaned = cleanTitle != title || cleanArtist != artist
             try {
                 fetchByExactMatch(title, artist, durationMs)
-                    ?: fetchBySearch(title, artist, durationMs)
+                    ?: (if (cleaned && durationMs > 0) fetchByExactMatch(cleanTitle, cleanArtist, durationMs) else null)
+                    ?: fetchBySearch(cleanTitle, cleanArtist, artist, durationMs)
                     ?: LyricsResult.Unavailable
             } catch (e: IOException) {
                 Log.w(TAG, "Lyrics lookup failed for '$title' by '$artist': ${e.message}")
@@ -103,20 +114,65 @@ class LrcLibProvider(
      * if none survives this returns null, which surfaces the honest
      * [LyricsResult.Unavailable] instead.
      */
-    private fun fetchBySearch(title: String, artist: String, durationMs: Long): LyricsResult? {
-        val url = "$BASE_URL/api/search?track_name=${encode(title)}&artist_name=${encode(artist)}"
-        val response = execute(url)
-        val body = response.use { it.body?.string() } ?: return null
-        throwIfServerTrouble(response.code)
-        if (!response.isSuccessful) return null
-        val array = JSONArray(body)
+    private fun fetchBySearch(title: String, searchArtist: String, artist: String, durationMs: Long): LyricsResult? {
+        val array = searchArray(title, searchArtist) ?: return null
         if (array.length() == 0) return null
+        // Matched against the full credit, so any one of several artists counts.
         val best = bestMatchingCandidate(array, title, artist, durationMs)
         if (best == null) {
             Log.w(TAG, "Discarded ${array.length()} lyrics search result(s) for '$title' by '$artist' — none matched")
             return null
         }
         return parseTrackJson(best)
+    }
+
+    /** `/api/search` by title and (when given) artist; null on a non-success reply. */
+    private fun searchArray(title: String, artist: String): JSONArray? {
+        val url = buildString {
+            append(BASE_URL).append("/api/search?track_name=").append(encode(title))
+            if (artist.isNotBlank()) append("&artist_name=").append(encode(artist))
+        }
+        val response = execute(url)
+        val body = response.use { it.body?.string() } ?: return null
+        throwIfServerTrouble(response.code)
+        if (!response.isSuccessful) return null
+        return JSONArray(body)
+    }
+
+    /**
+     * Search lyrics: every LRCLIB entry for [title] and [artist] that has
+     * lyrics, synced ones first, for the listener to choose from. Unlike the
+     * automatic lookup nothing is filtered by match, since the listener sees
+     * each entry and decides. Throws [IOException] when LRCLIB can't be reached.
+     */
+    suspend fun search(title: String, artist: String): List<LyricsCandidate> = withContext(Dispatchers.IO) {
+        if (title.isBlank()) return@withContext emptyList()
+        val array = try {
+            searchArray(title.trim(), artist.trim())
+        } catch (e: org.json.JSONException) {
+            throw IOException("Couldn't read lyrics response", e)
+        } ?: throw IOException("LRCLIB search failed")
+        parseCandidates(array)
+    }
+
+    /** Visible for testing. */
+    internal fun parseCandidates(array: JSONArray): List<LyricsCandidate> {
+        val out = ArrayList<LyricsCandidate>()
+        for (index in 0 until array.length()) {
+            val json = array.optJSONObject(index) ?: continue
+            val result = parseTrackJson(json)
+            if (result !is LyricsResult.Synced && result !is LyricsResult.Plain) continue
+            out += LyricsCandidate(
+                id = json.optLong("id"),
+                title = json.optString("trackName"),
+                artist = json.optString("artistName"),
+                album = json.optString("albumName").takeIf { it.isNotBlank() && it != "null" },
+                durationSec = json.optDouble("duration", -1.0).takeIf { it > 0.0 }?.let { kotlin.math.round(it).toLong() },
+                result = result,
+            )
+        }
+        // Stable sort: LRCLIB's own relevance order is kept within each group.
+        return out.sortedByDescending { it.isSynced }
     }
 
     /**

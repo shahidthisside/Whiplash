@@ -74,6 +74,8 @@ class DownloadManager(
      * so a liked or playlisted download still shows after it's removed.
      */
     private val rememberSong: suspend (DownloadEntity) -> Unit = {},
+    /** Fetches and saves a finished download's lyrics, so they work offline. */
+    private val prefetchLyrics: suspend (DownloadEntity) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -427,6 +429,8 @@ class DownloadManager(
         )
         downloadDao.upsert(entity)
         runCatching { rememberSong(entity) }
+        // Its own job: the download is done whether or not the lyrics arrive.
+        scope.launch { runCatching { prefetchLyrics(entity) } }
     }
 
     /**
