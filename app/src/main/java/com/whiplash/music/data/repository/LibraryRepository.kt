@@ -18,6 +18,7 @@ import com.whiplash.music.domain.model.MediaSource
 import com.whiplash.music.domain.model.PlayableItem
 import com.whiplash.music.domain.model.Playlist
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import com.whiplash.music.data.local.entity.MediaSource as EntityMediaSource
@@ -63,20 +64,20 @@ class LibraryRepository(
 
     /** Caches metadata for a YouTube track so it can be resolved later by id alone. */
     suspend fun cacheSong(track: PlayableItem.YoutubeTrack) {
-        songDao.upsert(
-            SongEntity(
-                id = track.id,
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                artworkUrl = track.artworkUri,
-                durationMs = track.durationMs,
-                albumId = null,
-                artistId = null,
-                cachedAtEpochMs = System.currentTimeMillis(),
-            ),
-        )
+        songDao.upsert(track.toSongEntity(System.currentTimeMillis()))
     }
+
+    private fun PlayableItem.YoutubeTrack.toSongEntity(now: Long) = SongEntity(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = artworkUri,
+        durationMs = durationMs,
+        albumId = null,
+        artistId = null,
+        cachedAtEpochMs = now,
+    )
 
     suspend fun recordPlayed(item: PlayableItem) {
         historyDao.insert(
@@ -370,6 +371,43 @@ class LibraryRepository(
             .flatMapResolve()
             .map { it.distinctBy { item -> "${item.source}:${item.id}" } }
 
+    /**
+     * Song count and up to four covers for the Playlists page, read with
+     * two small queries instead of loading the whole playlist. Gives the
+     * same count and covers as [observePlaylistTracks].
+     */
+    fun observePlaylistSummary(playlistId: Long): Flow<com.whiplash.music.domain.model.PlaylistSummary> =
+        kotlinx.coroutines.flow.combine(
+            playlistDao.observeShownCount(playlistId),
+            playlistDao.observeCoverRows(playlistId),
+        ) { count, covers ->
+            com.whiplash.music.domain.model.PlaylistSummary(
+                songCount = count,
+                artworks = covers.mapNotNull { coverUri(it) },
+            )
+        }.distinctUntilChanged()
+
+    private fun coverUri(row: com.whiplash.music.data.local.dao.PlaylistCoverRow): String? = when (row.art) {
+        null -> null
+        com.whiplash.music.data.local.dao.LOCAL_ART ->
+            row.trackId.toLongOrNull()?.let { com.whiplash.music.domain.model.localArtworkUri(it.toString()) }
+        else -> row.art
+    }
+
+    /**
+     * Adds many songs at once, for imports: the songs' details are saved in
+     * one write and the playlist rows in one transaction. Songs already in
+     * the playlist are skipped, as with [addToPlaylist]. Returns how many
+     * were added.
+     */
+    suspend fun addAllToPlaylist(playlistId: Long, items: List<PlayableItem>): Int {
+        if (items.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val songs = items.filterIsInstance<PlayableItem.YoutubeTrack>().map { it.toSongEntity(now) }
+        if (songs.isNotEmpty()) songDao.upsertAll(songs)
+        return playlistDao.addTracks(playlistId, items.map { it.id to it.source.toEntity() }, now)
+    }
+
     /** Returns true if [item] was actually added, false if it was already in [playlistId] (see [PlaylistDao.addTrack]'s own doc — a real, reported duplicate-track crash). */
     suspend fun addToPlaylist(playlistId: Long, item: PlayableItem): Boolean {
         if (item is PlayableItem.YoutubeTrack) cacheSong(item)
@@ -490,13 +528,14 @@ class LibraryRepository(
         } else {
             emptyMap()
         }
+        // One query per chunk rather than one per song.
         val localSongs = if (localIds.isNotEmpty()) {
-            localIds.mapNotNull { localSongDao.getById(it) }.associateBy { it.mediaStoreId.toString() }
+            localIds.distinct().chunked(SQLITE_MAX_VARIABLES).flatMap { localSongDao.getByIds(it) }.associateBy { it.mediaStoreId.toString() }
         } else {
             emptyMap()
         }
         val downloads = if (downloadIds.isNotEmpty()) {
-            downloadIds.mapNotNull { downloadDao.getById(it) }.associateBy { it.id }
+            downloadIds.distinct().chunked(SQLITE_MAX_VARIABLES).flatMap { downloadDao.getByIds(it) }.associateBy { it.id }
         } else {
             emptyMap()
         }

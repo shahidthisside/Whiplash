@@ -253,10 +253,10 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = GlassTokens.miniPlayerReservedHeight),
             ) {
                 items(playlists, key = { it.id }) { playlist ->
-                    val tracks by remember(playlist.id) { app.libraryRepository.observePlaylistTracks(playlist.id) }.collectAsState(initial = null)
+                    val summary by remember(playlist.id) { app.libraryRepository.observePlaylistSummary(playlist.id) }.collectAsState(initial = null)
                     GlassListItem(
                         title = playlist.name,
-                        subtitle = playlistSubtitle(playlist, tracks?.size),
+                        subtitle = playlistSubtitle(playlist, summary?.songCount),
                         onClick = { if (selection.selecting) selection.toggle(playlist) else onOpenPlaylist(playlist) },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -264,9 +264,9 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
                         },
                         leading = {
                           Box(contentAlignment = Alignment.Center) {
-                            PlaylistArtwork(
+                            PlaylistArtworkOf(
                                 playlist = playlist,
-                                tracks = tracks,
+                                songArt = summary?.artworks,
                                 modifier = Modifier.size(56.dp),
                                 cornerRadius = WhiplashRadius.small,
                                 emptyTile = { m ->
@@ -722,17 +722,17 @@ private fun PlaylistGridTile(
     modifier: Modifier = Modifier,
 ) {
     val app = LocalContext.current.applicationContext as WhiplashApplication
-    val tracks by remember(playlist.id) { app.libraryRepository.observePlaylistTracks(playlist.id) }.collectAsState(initial = null)
-    val subtitle = playlistSubtitle(playlist, tracks?.size)
+    val summary by remember(playlist.id) { app.libraryRepository.observePlaylistSummary(playlist.id) }.collectAsState(initial = null)
+    val subtitle = playlistSubtitle(playlist, summary?.songCount)
     Column(
         modifier = modifier
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Playlist options")
             .semantics(mergeDescendants = true) {},
     ) {
         Box {
-            PlaylistArtwork(
+            PlaylistArtworkOf(
                 playlist = playlist,
-                tracks = tracks,
+                songArt = summary?.artworks,
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                 cornerRadius = WhiplashRadius.medium,
                 // An empty playlist gets its own colour and initial rather than a grey tile.
@@ -916,6 +916,19 @@ internal fun PlaylistArtwork(
     cornerRadius: androidx.compose.ui.unit.Dp,
     emptyTile: (@Composable (Modifier) -> Unit)? = null,
 ) {
+    val songArt = remember(tracks) { tracks?.mapNotNull { it.artworkUri }?.take(4) }
+    PlaylistArtworkOf(playlist, songArt, modifier, cornerRadius, emptyTile)
+}
+
+/** [PlaylistArtwork] from up to four song covers already picked; null while they load. */
+@Composable
+internal fun PlaylistArtworkOf(
+    playlist: Playlist,
+    songArt: List<String>?,
+    modifier: Modifier,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    emptyTile: (@Composable (Modifier) -> Unit)? = null,
+) {
     val art = remember(playlist.artworkUrl) { com.whiplash.music.domain.model.PlaylistArt.parse(playlist.artworkUrl) }
     var imageFailed by remember(art) { mutableStateOf(false) }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius)
@@ -933,8 +946,8 @@ internal fun PlaylistArtwork(
         }
         art is com.whiplash.music.domain.model.PlaylistArt.Songs -> MosaicCover(art.artworks, modifier, cornerRadius)
         else -> {
-            val arts = tracks.orEmpty().mapNotNull { it.artworkUri }.take(4)
-            if (emptyTile != null && tracks != null && arts.isEmpty()) {
+            val arts = songArt.orEmpty()
+            if (emptyTile != null && songArt != null && arts.isEmpty()) {
                 emptyTile(modifier.clip(shape))
             } else {
                 PlaylistCover(artworks = arts, modifier = modifier, cornerRadius = cornerRadius)

@@ -361,7 +361,20 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         // failed) by the time Home actually opens.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             runCatching {
-                AppStartupPreloader(this@WhiplashApplication, libraryRepository, youtubeSearchRepository).preload()
+                AppStartupPreloader(
+                    this@WhiplashApplication,
+                    libraryRepository,
+                    youtubeSearchRepository,
+                    quickPicksSnapshot = quickPicksSnapshot,
+                    finishedSince = { database.playEventDao().completedSince(it) },
+                    network = {
+                        when {
+                            !cloudSyncManager.isOnline() -> com.whiplash.music.ui.home.QuickPicksRefreshPolicy.Network.OFFLINE
+                            cloudSyncManager.isMetered() -> com.whiplash.music.ui.home.QuickPicksRefreshPolicy.Network.METERED
+                            else -> com.whiplash.music.ui.home.QuickPicksRefreshPolicy.Network.UNMETERED
+                        }
+                    },
+                ).preload()
             }
         }
     }

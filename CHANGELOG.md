@@ -26,6 +26,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Try again** on "Couldn't load lyrics" and "Lyrics unavailable".
 - Lyrics are saved when a song finishes downloading, so they show offline. With Wi-Fi-only downloads on, this is skipped on mobile data.
 
+### Changed
+- Faster and lighter on data:
+  - At startup, Quick Picks searches are run early only when Home is going to rebuild Quick Picks and the phone is on Wi-Fi. A saved list that's still fresh needs no searches, and on mobile data Home's own searches aren't doubled.
+  - Search shows results from the last 24 hours straight away (before, 10 minutes) while it looks for new ones, including when you're offline.
+  - The Playlists page reads each playlist's song count and four covers instead of loading every song in every playlist.
+  - Importing or saving a playlist, and adding many songs at once, saves them in one step instead of one song at a time.
+  - Rescanning the songs on your phone writes only what changed, and doesn't read the length of an unchanged file again.
+
 ### Fixed
 - Songs on your phone:
   - Ogg, Opus and other files played with no length (0:00) and couldn't be seeked. They're now read directly from the phone instead of through the streaming path.

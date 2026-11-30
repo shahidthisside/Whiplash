@@ -61,11 +61,14 @@ class YoutubeSearchRepository(
             .onFailure { Log.w(TAG, "Failed to clear search history", it) }
     }
 
-    /** Cached results for [query] if present and not older than [maxAgeMs], or null. */
-    suspend fun cachedResults(query: String, maxAgeMs: Long = DEFAULT_CACHE_MAX_AGE_MS): List<PlayableItem.YoutubeTrack>? {
-        val normalized = normalize(query)
-        val entry = searchCacheDao.get(normalized) ?: return null
-        if (System.currentTimeMillis() - entry.cachedAtEpochMs > maxAgeMs) return null
+    /**
+     * Cached results for [query] if present and not older than [maxAgeMs], or null.
+     * The default shows results up to a day old: callers show them at once
+     * and still run a fresh [search], so an old list is only ever a stand-in.
+     */
+    suspend fun cachedResults(query: String, maxAgeMs: Long = DISPLAY_MAX_AGE_MS): List<PlayableItem.YoutubeTrack>? {
+        val entry = runCatching { searchCacheDao.get(normalize(query)) }.getOrNull() ?: return null
+        if (!SearchCacheAge.usable(entry.cachedAtEpochMs, System.currentTimeMillis(), maxAgeMs)) return null
         return runCatching { deserialize(entry.resultJson) }.getOrNull()
     }
 
@@ -93,7 +96,7 @@ class YoutubeSearchRepository(
         // table bounded to genuinely live entries without changing what any
         // read returns.
         runCatching {
-            searchCacheDao.pruneOlderThan(System.currentTimeMillis() - DEFAULT_CACHE_MAX_AGE_MS)
+            searchCacheDao.pruneOlderThan(System.currentTimeMillis() - DISPLAY_MAX_AGE_MS)
         }.onFailure { Log.w(TAG, "Failed to prune expired search cache entries", it) }
         return results
     }
@@ -150,8 +153,22 @@ class YoutubeSearchRepository(
 
     private fun deserialize(json: String): List<PlayableItem.YoutubeTrack> = YoutubeTrackJson.decode(json)
 
-    private companion object {
-        const val TAG = "YoutubeSearchRepository"
-        const val DEFAULT_CACHE_MAX_AGE_MS = 10 * 60_000L // 10 minutes
+    companion object {
+        private const val TAG = "YoutubeSearchRepository"
+
+        /** Results younger than this are recent enough that searching again gains nothing. */
+        const val FRESH_MAX_AGE_MS = 10 * 60_000L
+
+        /** Results up to this old are shown while a fresh search runs; older rows are deleted. */
+        const val DISPLAY_MAX_AGE_MS = 24 * 3_600_000L
+    }
+}
+
+/** Age check for cached search results, kept apart so it can be tested. */
+internal object SearchCacheAge {
+    /** A row saved in the future (clock moved back) is treated as too old. */
+    fun usable(cachedAtMs: Long, nowMs: Long, maxAgeMs: Long): Boolean {
+        val age = nowMs - cachedAtMs
+        return age in 0..maxAgeMs
     }
 }

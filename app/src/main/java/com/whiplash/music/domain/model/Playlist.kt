@@ -11,3 +11,9 @@ data class Playlist(
     val artworkUrl: String?,
     val pinned: Boolean = false,
 )
+
+/** What the Playlists page shows for a playlist: how many songs, and up to four covers in order. */
+data class PlaylistSummary(
+    val songCount: Int,
+    val artworks: List<String>,
+)

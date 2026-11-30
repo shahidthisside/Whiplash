@@ -36,8 +36,14 @@ interface LocalSongDao {
     @Query("SELECT * FROM local_songs WHERE mediaStoreId = :id")
     suspend fun getById(id: Long): LocalSongEntity?
 
+    @Query("SELECT * FROM local_songs WHERE mediaStoreId IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<LocalSongEntity>
+
     @Query("SELECT mediaStoreId FROM local_songs")
     suspend fun getAllIds(): List<Long>
+
+    @Query("SELECT * FROM local_songs")
+    suspend fun getAll(): List<LocalSongEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(songs: List<LocalSongEntity>)

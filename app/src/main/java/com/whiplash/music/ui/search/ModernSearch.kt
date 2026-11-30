@@ -550,7 +550,7 @@ private fun CollectionSelectionChrome(selection: com.whiplash.music.ui.common.It
                         val list = loadCollectionTracks(app, c.url) ?: continue
                         val name = c.title.ifBlank { "Saved ${if (c.isAlbum) "album" else "playlist"}" }
                         val id = app.libraryRepository.createPlaylist(name)
-                        list.forEach { app.libraryRepository.addToPlaylist(id, it) }
+                        app.libraryRepository.addAllToPlaylist(id, list)
                         store.put(c.url, id, name)
                         saved++
                     }
@@ -704,7 +704,7 @@ internal fun CollectionMenuSheet(
                         try {
                             val name = collection.title.ifBlank { "Saved $kind" }
                             val id = app.libraryRepository.createPlaylist(name)
-                            list.forEach { app.libraryRepository.addToPlaylist(id, it) }
+                            app.libraryRepository.addAllToPlaylist(id, list)
                             store.put(url, id, name)
                             ToastController.show("Saved \"$name\" to Playlists (${list.size} songs)")
                         } finally {
@@ -831,7 +831,7 @@ internal fun SaveCollectionIconButton(
                     try {
                         val name = title.ifBlank { "Saved $kind" }
                         val id = app.libraryRepository.createPlaylist(name)
-                        tracks.forEach { app.libraryRepository.addToPlaylist(id, it) }
+                        app.libraryRepository.addAllToPlaylist(id, tracks)
                         store.put(url, id, name)
                         ToastController.show("Saved \"$name\" to Playlists (${tracks.size} songs)")
                     } finally {

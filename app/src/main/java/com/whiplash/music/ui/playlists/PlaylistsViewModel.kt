@@ -186,7 +186,7 @@ class PlaylistsViewModel(
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     val playlistId = libraryRepository.createPlaylist(playlistName)
                     sources?.record(playlistId, url)
-                    imported.tracks.forEach { track -> libraryRepository.addToPlaylist(playlistId, track) }
+                    libraryRepository.addAllToPlaylist(playlistId, imported.tracks)
                 }
                 ToastController.show(
                     if (imported.tracks.isEmpty()) {
@@ -235,7 +235,7 @@ class PlaylistsViewModel(
                         val playlistId = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             libraryRepository.createPlaylist(name).also { id ->
                                 sources?.record(id, link)
-                                result.matched.forEach { libraryRepository.addToPlaylist(id, it) }
+                                libraryRepository.addAllToPlaylist(id, result.matched)
                             }
                         }
                         if (result.unmatched.isEmpty() && !collection.isPartial) {

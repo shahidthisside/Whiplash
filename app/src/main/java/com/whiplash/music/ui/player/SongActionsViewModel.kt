@@ -161,7 +161,7 @@ class SongActionsViewModel(
 
     fun addAllToPlaylist(items: List<PlayableItem>, playlistId: Long, playlistName: String) {
         viewModelScope.launch {
-            val added = items.count { libraryRepository.addToPlaylist(playlistId, it) }
+            val added = libraryRepository.addAllToPlaylist(playlistId, items)
             ToastController.show(if (added == 0) "Already in $playlistName" else "${songs(added)} added to $playlistName")
         }
     }
@@ -169,7 +169,7 @@ class SongActionsViewModel(
     fun createPlaylistAndAddAll(name: String, items: List<PlayableItem>) {
         viewModelScope.launch {
             val id = libraryRepository.createPlaylist(name)
-            items.forEach { libraryRepository.addToPlaylist(id, it) }
+            libraryRepository.addAllToPlaylist(id, items)
             ToastController.show("${songs(items.size)} added to $name")
         }
     }

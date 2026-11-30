@@ -529,7 +529,7 @@ class HomeViewModel(
         val topArtists = currentTopArtists()
         val queries = personalizedQuickPicksQueries(topArtists)
 
-        // Nothing saved yet: searches cached in the last few minutes stand in
+        // Nothing saved yet: searches cached in the last day stand in
         // while the real refresh runs. Never over a list already showing, so
         // a refresh swaps the list once instead of twice.
         if (_quickPicks.value.isEmpty()) {

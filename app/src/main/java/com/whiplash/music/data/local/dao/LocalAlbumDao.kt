@@ -23,6 +23,9 @@ interface LocalAlbumDao {
     @Query("SELECT albumId FROM local_albums")
     suspend fun getAllIds(): List<Long>
 
+    @Query("SELECT * FROM local_albums")
+    suspend fun getAll(): List<LocalAlbumEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(albums: List<LocalAlbumEntity>)
 

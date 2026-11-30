@@ -28,7 +28,12 @@ class MediaStoreScanner(private val context: Context) {
      * album/artist rollups from the same result set (avoids 3 separate
      * content-provider round trips for what is ultimately the same data).
      */
-    suspend fun scan(): ScanResult = withContext(Dispatchers.IO) {
+    /**
+     * [known] is the library as last saved, by MediaStore id. A file whose
+     * modified time and size haven't changed keeps its saved duration, so a
+     * rescan doesn't open the file again just because MediaStore has none.
+     */
+    suspend fun scan(known: Map<Long, LocalSongEntity> = emptyMap()): ScanResult = withContext(Dispatchers.IO) {
         val songs = mutableListOf<LocalSongEntity>()
         val albums = LinkedHashMap<Long, AlbumAccumulator>()
         val artists = LinkedHashMap<Long, ArtistAccumulator>()
@@ -97,12 +102,15 @@ class MediaStoreScanner(private val context: Context) {
                 // e.g. Ogg/Opus and VBR MP3s on older Android or ones copied
                 // in before the scanner finished. Read it from the file then,
                 // so the song list and the lock screen still have a time.
-                val duration = cursor.getLong(durationCol).takeIf { it > 0 } ?: readDurationMs(uri) ?: 0L
-                val track = if (cursor.isNull(trackCol)) null else cursor.getInt(trackCol)
-                val year = if (cursor.isNull(yearCol) || cursor.getInt(yearCol) == 0) null else cursor.getInt(yearCol)
                 val size = cursor.getLong(sizeCol)
                 val dateAdded = cursor.getLong(dateAddedCol)
                 val dateModified = cursor.getLong(dateModifiedCol)
+                val duration = cursor.getLong(durationCol).takeIf { it > 0 }
+                    ?: reusableDurationMs(known[id], dateModified, size)
+                    ?: readDurationMs(uri)
+                    ?: 0L
+                val track = if (cursor.isNull(trackCol)) null else cursor.getInt(trackCol)
+                val year = if (cursor.isNull(yearCol) || cursor.getInt(yearCol) == 0) null else cursor.getInt(yearCol)
                 val mimeType = cursor.getString(mimeTypeCol)
                 val genre = genreCol?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
                 val albumArtist = albumArtistCol?.let { if (cursor.isNull(it)) null else cleanTag(cursor.getString(it)) }
@@ -188,6 +196,13 @@ class MediaStoreScanner(private val context: Context) {
     companion object {
         private const val UNKNOWN_ARTIST = "Unknown artist"
         private const val UNKNOWN_ALBUM = "Unknown album"
+
+        /**
+         * The saved duration for a file that hasn't changed since it was
+         * saved (same modified time and size), or null when it must be read.
+         */
+        internal fun reusableDurationMs(saved: LocalSongEntity?, dateModifiedSec: Long, sizeBytes: Long): Long? =
+            saved?.takeIf { it.dateModifiedEpochSec == dateModifiedSec && it.sizeBytes == sizeBytes && it.durationMs > 0 }?.durationMs
 
         /** A tag value, or null when it's blank or Android's "<unknown>" placeholder. */
         internal fun cleanTag(value: String?): String? =

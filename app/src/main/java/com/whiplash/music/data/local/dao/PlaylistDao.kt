@@ -47,6 +47,67 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
     fun observeTracks(playlistId: Long): Flow<List<PlaylistTrackEntity>>
 
+    /**
+     * How many songs the playlist shows, counted in SQL instead of loading
+     * every song. Matches LibraryRepository.observePlaylistTracks: rows whose
+     * song can't be found are left out, a download whose file was removed
+     * counts as the streamed song, and the same song twice counts once.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT DISTINCT t.trackId, $EFFECTIVE_SOURCE
+            FROM playlist_tracks t
+            WHERE t.playlistId = :playlistId AND $RESOLVES
+        )
+        """
+    )
+    fun observeShownCount(playlistId: Long): Flow<Int>
+
+    /** The first four song covers in playlist order, for the Playlists page mosaic (see [observeShownCount]). */
+    @Query(
+        """
+        SELECT t.trackId AS trackId, $EFFECTIVE_SOURCE AS src, MIN(t.position) AS firstPosition,
+            CASE
+                WHEN t.source = 'YOUTUBE' THEN (SELECT s.artworkUrl FROM songs s WHERE s.id = t.trackId)
+                WHEN t.source = 'LOCAL' THEN '$LOCAL_ART'
+                WHEN EXISTS (SELECT 1 FROM downloads d WHERE d.id = t.trackId)
+                    THEN (SELECT d.artworkPath FROM downloads d WHERE d.id = t.trackId)
+                ELSE (SELECT s.artworkUrl FROM songs s WHERE s.id = t.trackId)
+            END AS art
+        FROM playlist_tracks t
+        WHERE t.playlistId = :playlistId AND $RESOLVES
+        GROUP BY t.trackId, src
+        HAVING art IS NOT NULL
+        ORDER BY firstPosition ASC
+        LIMIT 4
+        """
+    )
+    fun observeCoverRows(playlistId: Long): Flow<List<PlaylistCoverRow>>
+
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun trackIds(playlistId: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTracks(tracks: List<PlaylistTrackEntity>)
+
+    /**
+     * Adds many songs in one transaction, for imports: one read of what's
+     * already there and one insert, instead of three statements per song.
+     * Same rules as [addTrack]: a song already in the playlist (or twice in
+     * [tracks]) is skipped. Returns how many were added.
+     */
+    @Transaction
+    suspend fun addTracks(
+        playlistId: Long,
+        tracks: List<Pair<String, com.whiplash.music.data.local.entity.MediaSource>>,
+        addedAtEpochMs: Long,
+    ): Int {
+        val rows = newPlaylistRows(playlistId, trackIds(playlistId).toSet(), nextPosition(playlistId), tracks, addedAtEpochMs)
+        if (rows.isNotEmpty()) insertTracks(rows)
+        return rows.size
+    }
+
     /** Every playlist holding [trackId], for "Saved in …" labels and ticks in the playlist picker. */
     @Query("SELECT DISTINCT playlistId FROM playlist_tracks WHERE trackId = :trackId")
     fun observePlaylistIdsContaining(trackId: String): Flow<List<Long>>
@@ -110,5 +171,44 @@ interface PlaylistDao {
             )
         )
         return true
+    }
+}
+
+/** One cover for the Playlists page; [art] is [LOCAL_ART] for a song on the phone. */
+data class PlaylistCoverRow(
+    val trackId: String,
+    val src: String,
+    val firstPosition: Int,
+    val art: String?,
+)
+
+/** Stands in for a phone song's cover, which is built from its id. */
+const val LOCAL_ART = "local"
+
+/** A download whose file is gone shows as the streamed song (see LibraryRepository.flatMapResolve). */
+private const val EFFECTIVE_SOURCE =
+    "CASE WHEN t.source = 'DOWNLOAD' AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.id = t.trackId) THEN 'YOUTUBE' ELSE t.source END"
+
+/** The row's song can be found, so the playlist page shows it. */
+private const val RESOLVES = """(
+    (t.source = 'YOUTUBE' AND EXISTS (SELECT 1 FROM songs s WHERE s.id = t.trackId))
+    OR (t.source = 'LOCAL' AND EXISTS (SELECT 1 FROM local_songs l WHERE l.mediaStoreId = CAST(t.trackId AS INTEGER)))
+    OR (t.source = 'DOWNLOAD' AND (EXISTS (SELECT 1 FROM downloads d WHERE d.id = t.trackId)
+        OR EXISTS (SELECT 1 FROM songs s WHERE s.id = t.trackId)))
+)"""
+
+/** The rows [PlaylistDao.addTracks] inserts: new songs only, numbered from [nextPosition]. */
+internal fun newPlaylistRows(
+    playlistId: Long,
+    existing: Set<String>,
+    nextPosition: Int,
+    tracks: List<Pair<String, com.whiplash.music.data.local.entity.MediaSource>>,
+    addedAtEpochMs: Long,
+): List<PlaylistTrackEntity> {
+    val seen = HashSet(existing)
+    var position = nextPosition
+    return tracks.mapNotNull { (id, source) ->
+        if (!seen.add(id)) return@mapNotNull null
+        PlaylistTrackEntity(playlistId = playlistId, position = position++, trackId = id, source = source, addedAtEpochMs = addedAtEpochMs)
     }
 }

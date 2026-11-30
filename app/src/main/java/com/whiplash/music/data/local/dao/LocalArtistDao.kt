@@ -22,6 +22,9 @@ interface LocalArtistDao {
     @Query("SELECT artistId FROM local_artists")
     suspend fun getAllIds(): List<Long>
 
+    @Query("SELECT * FROM local_artists")
+    suspend fun getAll(): List<LocalArtistEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(artists: List<LocalArtistEntity>)
 

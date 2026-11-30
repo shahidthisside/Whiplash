@@ -69,7 +69,9 @@ class LocalLibraryRepository(
      * section 30).
      */
     suspend fun refresh() {
-        val result = scanner.scan()
+        // Saved durations are reused for unchanged files (see MediaStoreScanner.scan).
+        val known = runCatching { localSongDao.getAll() }.getOrDefault(emptyList()).associateBy { it.mediaStoreId }
+        val result = scanner.scan(known)
 
         // The scan itself stays outside the transaction (it's MediaStore I/O,
         // not database work, and can take a while on a large library), but the
@@ -86,34 +88,27 @@ class LocalLibraryRepository(
         }
     }
 
+    /**
+     * Writes only what changed: rows that are new or differ from the saved
+     * ones, and deletes for rows that are gone. A rescan that finds nothing
+     * new writes nothing, so the song, album and artist lists don't reload.
+     */
     private suspend fun reconcileScanResult(result: MediaStoreScanner.ScanResult) {
-        val previousSongIds = localSongDao.getAllIds().toSet()
-        val currentSongIds = result.songs.map { it.mediaStoreId }.toSet()
-        val removedSongIds = (previousSongIds - currentSongIds).toList()
+        val songs = diffRows(localSongDao.getAll(), result.songs) { it.mediaStoreId }
+        if (songs.changed.isNotEmpty()) localSongDao.upsertAll(songs.changed)
+        // Deleted in chunks: `deleteByIds` binds one variable per id, and
+        // SQLite caps a statement at 999 on API < 30 (minSdk 26). Deleting a
+        // folder of 1000+ songs at once would otherwise throw and abort the
+        // whole reconcile.
+        songs.removed.chunked(SQLITE_MAX_VARIABLES).forEach { localSongDao.deleteByIds(it) }
 
-        localSongDao.upsertAll(result.songs)
-        // Delete removed rows in chunks: `deleteByIds` uses `WHERE id IN (:ids)`,
-        // one bound variable per id, and SQLite caps a statement at
-        // SQLITE_MAX_VARIABLE_NUMBER (999 on the SQLite bundled with API < 30,
-        // and minSdk here is 26). Deleting a folder of 1000+ local tracks at
-        // once makes `removedSongIds` exceed that limit, throwing
-        // SQLiteException ("too many SQL variables") and aborting this whole
-        // reconcile transaction — and refresh() is driven by a ContentObserver
-        // that can fire on exactly such a bulk deletion. Chunking keeps every
-        // statement within the limit.
-        removedSongIds.chunked(SQLITE_MAX_VARIABLES).forEach { localSongDao.deleteByIds(it) }
+        val albums = diffRows(localAlbumDao.getAll(), result.albums) { it.albumId }
+        if (albums.changed.isNotEmpty()) localAlbumDao.upsertAll(albums.changed)
+        albums.removed.chunked(SQLITE_MAX_VARIABLES).forEach { localAlbumDao.deleteByIds(it) }
 
-        val previousAlbumIds = localAlbumDao.getAllIds().toSet()
-        val currentAlbumIds = result.albums.map { it.albumId }.toSet()
-        localAlbumDao.upsertAll(result.albums)
-        val removedAlbumIds = (previousAlbumIds - currentAlbumIds).toList()
-        removedAlbumIds.chunked(SQLITE_MAX_VARIABLES).forEach { localAlbumDao.deleteByIds(it) }
-
-        val previousArtistIds = localArtistDao.getAllIds().toSet()
-        val currentArtistIds = result.artists.map { it.artistId }.toSet()
-        localArtistDao.upsertAll(result.artists)
-        val removedArtistIds = (previousArtistIds - currentArtistIds).toList()
-        removedArtistIds.chunked(SQLITE_MAX_VARIABLES).forEach { localArtistDao.deleteByIds(it) }
+        val artists = diffRows(localArtistDao.getAll(), result.artists) { it.artistId }
+        if (artists.changed.isNotEmpty()) localArtistDao.upsertAll(artists.changed)
+        artists.removed.chunked(SQLITE_MAX_VARIABLES).forEach { localArtistDao.deleteByIds(it) }
     }
 
     private companion object {
@@ -145,3 +140,14 @@ private fun LocalSongEntity.toDomain(): PlayableItem.LocalTrack = PlayableItem.L
     durationMs = durationMs,
     mediaStoreUri = uri,
 )
+
+/** What a rescan has to write: rows new or different from [saved], and keys no longer found. */
+internal class RowDiff<T, K>(val changed: List<T>, val removed: List<K>)
+
+internal fun <T, K> diffRows(saved: List<T>, scanned: List<T>, key: (T) -> K): RowDiff<T, K> {
+    val before = saved.associateBy(key)
+    val changed = scanned.filter { before[key(it)] != it }
+    val scannedKeys = scanned.mapTo(HashSet(), key)
+    val removed = before.keys.filter { it !in scannedKeys }
+    return RowDiff(changed, removed)
+}
