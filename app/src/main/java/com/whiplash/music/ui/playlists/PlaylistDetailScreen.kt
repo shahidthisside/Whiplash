@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
@@ -73,8 +74,17 @@ fun PlaylistDetailScreen(
     if (shareOpen) {
         PlaylistShareSheet(playlist.name, tracks, app.playlistSourceStore.sourceOf(playlist.id), onDismiss = { shareOpen = false })
     }
+    var reorderOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (reorderOpen && tracks.size >= 2) {
+        PlaylistReorderSheet(tracks = tracks, onMove = viewModel::reorder, onDismiss = { reorderOpen = false })
+    }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    ModernPlaylistDetail(playlist, tracks, onBack, onPlayQueue, loading = loadedTracks == null, onShare = { shareOpen = true }) {
+    ModernPlaylistDetail(
+        playlist, tracks, onBack, onPlayQueue,
+        loading = loadedTracks == null,
+        onShare = { shareOpen = true },
+        onReorder = { reorderOpen = true },
+    ) {
         if (review != null) {
             ImportReviewBanner(
                 review = review,
@@ -121,6 +131,7 @@ private fun ModernPlaylistDetail(
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
     loading: Boolean = false,
     onShare: () -> Unit = {},
+    onReorder: () -> Unit = {},
     /** Shown under the back row, e.g. an import review reminder. */
     banner: @Composable () -> Unit = {},
 ) {
@@ -134,6 +145,11 @@ private fun ModernPlaylistDetail(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = WhiplashColors.textPrimary)
             }
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            if (tracks.size >= 2) {
+                PlainIconButton(contentDescription = "Reorder songs in ${playlist.name}", onClick = onReorder, size = 48.dp) {
+                    Icon(Icons.Filled.SwapVert, contentDescription = null, tint = WhiplashColors.textPrimary)
+                }
+            }
             if (tracks.isNotEmpty()) {
                 PlainIconButton(contentDescription = "Share ${playlist.name}", onClick = onShare, size = 48.dp) {
                     Icon(Icons.Filled.Share, contentDescription = null, tint = WhiplashColors.textPrimary)

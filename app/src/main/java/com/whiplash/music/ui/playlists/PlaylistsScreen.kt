@@ -79,7 +79,12 @@ import com.whiplash.music.ui.theme.WhiplashRadius
 @androidx.compose.material3.ExperimentalMaterial3Api
 @androidx.compose.foundation.ExperimentalFoundationApi
 @Composable
-fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
+fun PlaylistsScreen(
+    onOpenPlaylist: (Playlist) -> Unit,
+    /** A Spotify link shared to the app: the import sheet opens with it. */
+    importLink: String? = null,
+    onImportLinkShown: () -> Unit = {},
+) {
     val context = LocalContext.current
     val app = context.applicationContext as WhiplashApplication
     val viewModel: PlaylistsViewModel = viewModel(factory = PlaylistsViewModelFactory(app.libraryRepository, app.youtubeSearchRepository, app.spotifyImporter, app.importReviewStore, app.playlistSourceStore))
@@ -94,6 +99,18 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var importPrefill by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(importLink) {
+        if (importLink != null) {
+            if (viewModel.isImporting.value) {
+                com.whiplash.music.ui.common.ToastController.show("Wait for the current import to finish")
+            } else {
+                importPrefill = importLink
+                showImportDialog = true
+            }
+            onImportLinkShown()
+        }
+    }
     var playlistPendingDelete by remember { mutableStateOf<Playlist?>(null) }
     var playlistPendingRename by remember { mutableStateOf<Playlist?>(null) }
     var playlistToShare by remember { mutableStateOf<Playlist?>(null) }
@@ -317,9 +334,11 @@ fun PlaylistsScreen(onOpenPlaylist: (Playlist) -> Unit) {
             onImport = { url ->
                 viewModel.importPlaylist(url)
                 showImportDialog = false
+                importPrefill = null
             },
-            onDismiss = { showImportDialog = false },
+            onDismiss = { showImportDialog = false; importPrefill = null },
             alreadyImported = viewModel::alreadyImported,
+            initialLink = importPrefill,
         )
     }
 

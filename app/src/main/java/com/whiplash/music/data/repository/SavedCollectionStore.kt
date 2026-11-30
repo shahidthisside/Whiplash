@@ -37,7 +37,19 @@ class SavedCollectionStore private constructor(context: Context) {
         _saved.value = _saved.value - url
     }
 
+    /** Drops every record for [playlistId], called when that playlist is deleted. */
+    fun forgetPlaylist(playlistId: Long) {
+        val urls = urlsFor(_saved.value, playlistId)
+        if (urls.isEmpty()) return
+        prefs.edit().apply { urls.forEach { remove(it) } }.apply()
+        _saved.value = _saved.value - urls.toSet()
+    }
+
     companion object {
+        /** The saved URLs that point at [playlistId]. */
+        internal fun urlsFor(saved: Map<String, Saved>, playlistId: Long): List<String> =
+            saved.filterValues { it.playlistId == playlistId }.keys.toList()
+
         @Volatile private var instance: SavedCollectionStore? = null
 
         fun get(context: Context): SavedCollectionStore =

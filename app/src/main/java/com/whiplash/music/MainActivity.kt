@@ -7,6 +7,7 @@ package com.whiplash.music
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -111,6 +112,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestHighestRefreshRate()
+        // Only a fresh launch: a recreated activity has handled its intent already.
+        if (savedInstanceState == null) handleLinkIntent(intent)
         setContent {
             // In-app "Reduce animations", provided at the root so
             // isReducedMotionEnabled() sees it everywhere.
@@ -124,6 +127,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // singleTop: a link opened while the app is showing arrives here.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLinkIntent(intent)
+    }
+
+    /** A link shared to Whiplash or opened in it; anything else (the launcher) is ignored. */
+    private fun handleLinkIntent(intent: Intent?) {
+        val text = when (intent?.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        } ?: return
+        IncomingLinks.pending.value = SharedLink.parse(text.take(MAX_SHARED_TEXT))
+            ?: SharedLink.Unsupported("There's no link in what was shared")
     }
 
     /**
@@ -154,6 +175,11 @@ class MainActivity : ComponentActivity() {
         if (bestMode != null && bestMode.refreshRate > currentMode.refreshRate) {
             window.attributes = window.attributes.apply { preferredDisplayModeId = bestMode.modeId }
         }
+    }
+
+    private companion object {
+        /** Shared text is only read for its first link; a whole document isn't needed. */
+        const val MAX_SHARED_TEXT = 4_000
     }
 }
 
@@ -398,6 +424,41 @@ private fun WhiplashApp() {
     // itself already correctly does.
     var selectedSearchResultTab by rememberSaveable {
         mutableStateOf(com.whiplash.music.ui.search.SearchResultTab.SONGS)
+    }
+
+    // A link shared to Whiplash or opened in it (see MainActivity.handleLinkIntent).
+    var pendingImportLink by remember { mutableStateOf<String?>(null) }
+    val incomingLink by IncomingLinks.pending.collectAsState()
+    LaunchedEffect(incomingLink) {
+        val link = incomingLink ?: return@LaunchedEffect
+        IncomingLinks.pending.value = null
+        showReplay = false
+        historyTab = null
+        when (link) {
+            is SharedLink.Song -> mainScope.launch {
+                com.whiplash.music.ui.common.ToastController.show("Opening song…")
+                val track = app.sharedSongResolver.resolve(link.videoId)
+                if (track == null) {
+                    com.whiplash.music.ui.common.ToastController.show("Couldn't open this song")
+                } else {
+                    app.playbackController.playNow(track)
+                    isPlayerExpanded = true
+                }
+            }
+            is SharedLink.Collection, is SharedLink.Artist -> {
+                val page = if (link is SharedLink.Collection) SearchDestination.Album(link.url) else SearchDestination.Artist((link as SharedLink.Artist).channelUrl)
+                isPlayerExpanded = false
+                selectedTab = AppTab.SEARCH
+                if (searchDetailStack.lastOrNull() != page) searchDetailStack = searchDetailStack + page
+            }
+            is SharedLink.Import -> {
+                isPlayerExpanded = false
+                openPlaylist = null
+                selectedTab = AppTab.PLAYLISTS
+                pendingImportLink = link.url
+            }
+            is SharedLink.Unsupported -> com.whiplash.music.ui.common.ToastController.show(link.message)
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -918,7 +979,11 @@ private fun WhiplashApp() {
                                             .fillMaxSize()
                                             .then(if (openPlaylist != null) Modifier.clearAndSetSemantics {} else Modifier),
                                     ) {
-                                        PlaylistsScreen(onOpenPlaylist = { openPlaylist = it })
+                                        PlaylistsScreen(
+                                            onOpenPlaylist = { openPlaylist = it },
+                                            importLink = pendingImportLink,
+                                            onImportLinkShown = { pendingImportLink = null },
+                                        )
                                     }
                                     val playlist = shownPlaylist
                                     if (playlist != null) {

@@ -128,6 +128,9 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
                 quickPicksSnapshot.clear()
                 speedDialSnapshot.clear()
             },
+            onPlaylistDeleted = { id ->
+                com.whiplash.music.data.repository.SavedCollectionStore.get(this@WhiplashApplication).forgetPlaylist(id)
+            },
         )
     }
 
@@ -162,6 +165,30 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
             innerRelated = { id -> innerTube.related(id) },
             fallbackRadio = { id, cursor -> newPipePlaybackProvider.getRadioPage(id, cursor) },
             fallbackRelated = { id -> newPipePlaybackProvider.getRelatedTracks(id) },
+        )
+    }
+
+    /** Turns a shared YouTube link's video id into a song to play. */
+    val sharedSongResolver: SharedSongResolver by lazy {
+        SharedSongResolver(
+            saved = { id ->
+                database.songDao().getById(id)?.let {
+                    com.whiplash.music.domain.model.PlayableItem.YoutubeTrack(it.id, it.title, it.artist, it.album, it.artworkUrl, it.durationMs)
+                }
+            },
+            fromRadio = { id -> musicSources.radioPage(id, null).items },
+            fromVideoPage = { id ->
+                newPipePlaybackProvider.getPlayerInfo(id).let {
+                    com.whiplash.music.domain.model.PlayableItem.YoutubeTrack(
+                        id = id,
+                        title = it.title,
+                        artist = it.artist.orEmpty().removeSuffix(" - Topic"),
+                        album = it.album,
+                        artworkUri = it.artworkUrl,
+                        durationMs = it.durationMs ?: 0L,
+                    )
+                }
+            },
         )
     }
 

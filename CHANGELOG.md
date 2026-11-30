@@ -24,6 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Settings › Appearance › Covers for songs without art: Vivid, Pastel, Moody or Plain, Shuffle colours for a new set, and Reset.
 - **Search lyrics.** From the lyrics ⋯ menu, or when lyrics couldn't be found, edit the song name and artist and pick the right lyrics from LRCLIB. Synced results are listed first. The pick is kept for that song.
 - **Try again** on "Couldn't load lyrics" and "Lyrics unavailable".
+- **Reorder a playlist.** On a playlist's page, the reorder button opens its songs with drag handles, like the queue. Each move is saved straight away and syncs like any other playlist change.
+- **Open and share links in Whiplash.** Share a link from another app to Whiplash, or open one with it:
+  - a YouTube or YouTube Music song plays (a song shared from inside a playlist plays that song);
+  - a YouTube or YouTube Music playlist or album opens its page;
+  - a YouTube channel opens the artist page;
+  - a Spotify playlist or album opens Import with the link filled in.
+  - Other links say what Whiplash can open. On Android 12 and newer, links tapped in a browser open in Whiplash only after you allow it in Android's Settings › Apps › Whiplash › Open by default.
 - Lyrics are saved when a song finishes downloading, so they show offline. With Wi-Fi-only downloads on, this is skipped on mobile data.
 
 ### Changed
@@ -94,6 +101,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reset recommendations could bring back some of what it had forgotten.
 - Opening the app after a few hours showed empty Speed dial tiles until the covers downloaded again. Covers already seen now show straight away, even offline. They're kept in a 200 MB cache, and the oldest go first when it's full.
 - YouTube Music search recovers by itself after a failed version lookup.
+- Deleting a playlist made with Save to Playlists left the album or playlist marked as saved. Its menu could still offer Remove from Playlists.
 - Lyrics:
   - Songs whose YouTube title has extra text, such as "(feat. …)", "(Remix)" or "(Official Video)", or that credit several artists, often found no lyrics. The cleaned title and main artist are now tried, then an LRCLIB search whose results are checked against the song.
   - A downloaded song uses the lyrics already saved for it when it was streamed.

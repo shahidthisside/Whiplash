@@ -10,12 +10,21 @@ import com.whiplash.music.domain.model.PlayableItem
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 // This logic was designed and written by Shahid Ansari.
 class PlaylistDetailViewModel(
-    libraryRepository: LibraryRepository,
-    playlistId: Long,
+    private val libraryRepository: LibraryRepository,
+    private val playlistId: Long,
 ) : ViewModel() {
+
+    /** Saves a new song order from the Reorder sheet. */
+    fun reorder(items: List<PlayableItem>) {
+        viewModelScope.launch {
+            runCatching { libraryRepository.reorderPlaylist(playlistId, items) }
+                .onFailure { com.whiplash.music.ui.common.ToastController.show("Couldn't save the new order") }
+        }
+    }
 
     /** Null until the first read, so the page can show a skeleton instead of flashing "No songs yet". */
     val tracksOrNull: StateFlow<List<PlayableItem>?> = libraryRepository.observePlaylistTracks(playlistId)

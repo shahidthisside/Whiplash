@@ -85,6 +85,33 @@ interface PlaylistDao {
     )
     fun observeCoverRows(playlistId: Long): Flow<List<PlaylistCoverRow>>
 
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
+    suspend fun getTracks(playlistId: Long): List<PlaylistTrackEntity>
+
+    @Query("UPDATE playlist_tracks SET position = :newPosition WHERE playlistId = :playlistId AND position = :oldPosition")
+    suspend fun setPosition(playlistId: Long, oldPosition: Int, newPosition: Int)
+
+    @Query("UPDATE playlist_tracks SET position = -position - 1 WHERE playlistId = :playlistId AND position < 0")
+    suspend fun settleMovedPositions(playlistId: Long)
+
+    /**
+     * Puts the playlist's songs in [shownOrder] (track ids, as the playlist
+     * page lists them). Rows the page doesn't show stay with the song above
+     * them. Positions are the primary key with the playlist id, so moved rows
+     * go to temporary negative places first and are then settled, and no two
+     * rows ever share a place. Returns false when nothing changed.
+     */
+    @Transaction
+    suspend fun reorder(playlistId: Long, shownOrder: List<String>): Boolean {
+        val rows = getTracks(playlistId)
+        val ordered = reorderedRows(rows, shownOrder) ?: return false
+        ordered.forEachIndexed { index, row ->
+            if (row.position != index) setPosition(playlistId, row.position, -index - 1)
+        }
+        settleMovedPositions(playlistId)
+        return true
+    }
+
     @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun trackIds(playlistId: Long): List<String>
 
@@ -211,4 +238,28 @@ internal fun newPlaylistRows(
         if (!seen.add(id)) return@mapNotNull null
         PlaylistTrackEntity(playlistId = playlistId, position = position++, trackId = id, source = source, addedAtEpochMs = addedAtEpochMs)
     }
+}
+
+/**
+ * [rows] (in playlist order) rearranged to follow [shownOrder], or null if
+ * the order doesn't change. Each shown song carries its hidden rows along:
+ * a second row for the same song, and rows whose song can't be shown (they
+ * stay after the song above them). Rows before the first shown song stay first.
+ */
+internal fun reorderedRows(rows: List<PlaylistTrackEntity>, shownOrder: List<String>): List<PlaylistTrackEntity>? {
+    val shown = shownOrder.toHashSet()
+    val lead = mutableListOf<PlaylistTrackEntity>()
+    val blocks = LinkedHashMap<String, MutableList<PlaylistTrackEntity>>()
+    var current: MutableList<PlaylistTrackEntity>? = null
+    for (row in rows) {
+        val own = blocks[row.trackId]
+        when {
+            own != null -> own += row
+            row.trackId in shown -> current = mutableListOf(row).also { blocks[row.trackId] = it }
+            else -> (current ?: lead) += row
+        }
+    }
+    // Every block is led by a shown song, so the shown order places them all.
+    val result = lead + shownOrder.distinct().mapNotNull { blocks[it] }.flatten()
+    return if (result.map { it.position } == rows.map { it.position }) null else result
 }

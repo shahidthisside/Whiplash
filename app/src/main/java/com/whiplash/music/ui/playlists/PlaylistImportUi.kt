@@ -177,8 +177,10 @@ internal fun PlaylistImportSheet(
     onDismiss: () -> Unit,
     /** Name of the playlist already imported from a link, or null if it hasn't been. */
     alreadyImported: (String) -> String? = { null },
+    /** A link shared to the app; used instead of the clipboard. */
+    initialLink: String? = null,
 ) {
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(initialLink?.trim().orEmpty()) }
     val clipboard = LocalClipboardManager.current
     val focus = remember { FocusRequester() }
     val kind = classifyImportLink(text)
@@ -187,6 +189,7 @@ internal fun PlaylistImportSheet(
 
     // A link already on the clipboard fills itself in, as most people copy first.
     LaunchedEffect(Unit) {
+        if (initialLink != null) return@LaunchedEffect
         val clip = clipboard.getText()?.text.orEmpty()
         // ...unless it's the link just imported, which is still sitting on the clipboard.
         if (classifyImportLink(clip)?.importable == true && alreadyImported(clip) == null) text = clip.trim()

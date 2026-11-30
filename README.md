@@ -130,6 +130,8 @@ The full list is in the [changelog](CHANGELOG.md).
   - pinning
   - grid or list view
   - import from a Spotify, YouTube or YouTube Music link, with no Spotify account needed
+  - drag to reorder
+- Share a YouTube, YouTube Music or Spotify link to Whiplash to play the song, open the album, playlist or artist, or import a Spotify playlist.
 - Favorites, including adding or removing a whole album or playlist.
 - Multi-select across song, album and playlist lists.
 
@@ -241,7 +243,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 | Lyrics | LRCLIB, lyrics.ovh |
 | Sync | Google Drive (Google Play services sign-in) |
 | Performance | Baseline profile |
-| Tests | 405 unit tests (JUnit) |
+| Tests | 428 unit tests (JUnit) |
 
 **Minimum SDK:** 26 (Android 8.0) · **Target SDK:** 36
 

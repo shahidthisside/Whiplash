@@ -60,6 +60,8 @@ class LibraryRepository(
     private val playEventDao: com.whiplash.music.data.local.dao.PlayEventDao? = null,
     /** Forgets what the radio learned from listening (called with history clears). */
     private val forgetRadioLearning: () -> Unit = {},
+    /** Forgets records that point at a deleted playlist (for example "Save to Playlists"). */
+    private val onPlaylistDeleted: (Long) -> Unit = {},
 ) {
 
     /** Caches metadata for a YouTube track so it can be resolved later by id alone. */
@@ -330,6 +332,7 @@ class LibraryRepository(
         val old = playlistDao.getArtwork(id)
         playlistDao.delete(id)
         deleteOwnCoverFile(old)
+        runCatching { onPlaylistDeleted(id) }
     }
 
     /**
@@ -413,6 +416,10 @@ class LibraryRepository(
         if (item is PlayableItem.YoutubeTrack) cacheSong(item)
         return playlistDao.addTrack(playlistId, item.id, item.source.toEntity(), System.currentTimeMillis())
     }
+
+    /** Saves the playlist in the order [items] are listed (see [PlaylistDao.reorder]). */
+    suspend fun reorderPlaylist(playlistId: Long, items: List<PlayableItem>): Boolean =
+        playlistDao.reorder(playlistId, items.map { it.id })
 
     suspend fun removeFromPlaylistAt(playlistId: Long, position: Int) =
         playlistDao.removeTrackAt(playlistId, position)
