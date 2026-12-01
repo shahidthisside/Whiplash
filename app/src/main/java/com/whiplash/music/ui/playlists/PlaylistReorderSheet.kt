@@ -71,6 +71,8 @@ internal fun PlaylistReorderSheet(
     tracks: List<PlayableItem>,
     onMove: (List<PlayableItem>) -> Unit,
     onDismiss: () -> Unit,
+    /** Changes when a move couldn't be saved: the list goes back to [tracks]. */
+    resetSignal: Int = 0,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -95,7 +97,7 @@ internal fun PlaylistReorderSheet(
             },
         )
     }
-    LaunchedEffect(tracks) { if (reorder.draggingKey == null) order = tracks }
+    LaunchedEffect(tracks, resetSignal) { if (reorder.draggingKey == null) order = tracks }
     val density = LocalDensity.current
     LaunchedEffect(reorder.draggingKey) {
         if (reorder.draggingKey != null) {
@@ -191,7 +193,8 @@ private fun ReorderRow(
             .shadow((8 * lift).dp, shape, clip = false)
             .clip(shape)
             .background(if (dragging) WhiplashColors.surfaceElevated else WhiplashColors.surfaceSheet.copy(alpha = 0f))
-            .semantics {
+            // One TalkBack stop per song, carrying Move up and Move down.
+            .semantics(mergeDescendants = true) {
                 customActions = actions.map { (label, action) -> CustomAccessibilityAction(label) { action(); true } }
             }
             .padding(start = GlassTokens.spaceXs, top = GlassTokens.spaceXs, bottom = GlassTokens.spaceXs),

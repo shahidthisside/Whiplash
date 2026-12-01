@@ -14,6 +14,7 @@ import com.whiplash.music.domain.model.LyricsResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import com.whiplash.music.data.net.executeCancellable
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,8 +35,10 @@ import java.net.URLEncoder
  * fabricate lyrics").
  */
 class LrcLibProvider(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : LyricsProvider {
+
+    private val http = client.newBuilder().callTimeout(CALL_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS).build()
 
     override val id = LyricsSourcePreference.LRCLIB.name
     override val displayName = "LRCLIB"
@@ -74,21 +77,18 @@ class LrcLibProvider(
     }
 
     /** `/api/get` — an exact title+artist(+duration) lookup, LRCLIB's most accurate match mode. */
-    private fun fetchByExactMatch(title: String, artist: String, durationMs: Long): LyricsResult? {
+    private suspend fun fetchByExactMatch(title: String, artist: String, durationMs: Long): LyricsResult? {
         val urlBuilder = StringBuilder(BASE_URL)
             .append("/api/get?track_name=").append(encode(title))
             .append("&artist_name=").append(encode(artist))
         if (durationMs > 0) {
             urlBuilder.append("&duration=").append(durationMs / 1000)
         }
-        val response = execute(urlBuilder.toString())
-        if (response.code == 404) {
-            response.close()
-            return null
-        }
-        val body = response.use { it.body?.string() } ?: return null
-        throwIfServerTrouble(response.code)
-        if (!response.isSuccessful) return null
+        val reply = fetch(urlBuilder.toString())
+        if (reply.code == 404) return null
+        throwIfServerTrouble(reply.code)
+        val body = reply.body ?: return null
+        if (reply.code !in 200..299) return null
         return parseTrackJson(JSONObject(body))
     }
 
@@ -114,7 +114,7 @@ class LrcLibProvider(
      * if none survives this returns null, which surfaces the honest
      * [LyricsResult.Unavailable] instead.
      */
-    private fun fetchBySearch(title: String, searchArtist: String, artist: String, durationMs: Long): LyricsResult? {
+    private suspend fun fetchBySearch(title: String, searchArtist: String, artist: String, durationMs: Long): LyricsResult? {
         val array = searchArray(title, searchArtist) ?: return null
         if (array.length() == 0) return null
         // Matched against the full credit, so any one of several artists counts.
@@ -127,15 +127,15 @@ class LrcLibProvider(
     }
 
     /** `/api/search` by title and (when given) artist; null on a non-success reply. */
-    private fun searchArray(title: String, artist: String): JSONArray? {
+    private suspend fun searchArray(title: String, artist: String): JSONArray? {
         val url = buildString {
             append(BASE_URL).append("/api/search?track_name=").append(encode(title))
             if (artist.isNotBlank()) append("&artist_name=").append(encode(artist))
         }
-        val response = execute(url)
-        val body = response.use { it.body?.string() } ?: return null
-        throwIfServerTrouble(response.code)
-        if (!response.isSuccessful) return null
+        val reply = fetch(url)
+        throwIfServerTrouble(reply.code)
+        val body = reply.body ?: return null
+        if (reply.code !in 200..299) return null
         return JSONArray(body)
     }
 
@@ -293,9 +293,16 @@ class LrcLibProvider(
             candidate.any { found -> wanted == found || wanted.contains(found) || found.contains(wanted) }
         }
 
-    private fun execute(url: String): okhttp3.Response {
+    private class Reply(val code: Int, val body: String?)
+
+    /**
+     * One request. Stops at once when the lookup is cancelled (the song
+     * changed), and gives up after [CALL_TIMEOUT_S], so a stalled server
+     * can't keep the lyrics screen loading.
+     */
+    private suspend fun fetch(url: String): Reply {
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        return client.newCall(request).execute()
+        return http.newCall(request).executeCancellable { Reply(it.code, it.body?.string()) }
     }
 
     private fun parseTrackJson(json: JSONObject): LyricsResult {
@@ -326,6 +333,8 @@ class LrcLibProvider(
     companion object {
         private const val TAG = "LrcLibProvider"
         private const val BASE_URL = "https://lrclib.net"
+        /** Longest any one LRCLIB request may take. */
+        private const val CALL_TIMEOUT_S = 15L
         private val USER_AGENT = com.whiplash.music.domain.model.AppIdentity.userAgent(com.whiplash.music.BuildConfig.VERSION_NAME)
 
         /**

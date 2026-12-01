@@ -130,6 +130,8 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
             },
             onPlaylistDeleted = { id ->
                 com.whiplash.music.data.repository.SavedCollectionStore.get(this@WhiplashApplication).forgetPlaylist(id)
+                runCatching { importReviewStore.remove(id) }
+                runCatching { playlistSourceStore.forget(id) }
             },
         )
     }
@@ -244,11 +246,24 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         com.whiplash.music.data.lyrics.LyricsCache(java.io.File(cacheDir, "lyrics"))
     }
 
+    /**
+     * Lyrics picked in Search lyrics, in app storage rather than the cache:
+     * Clear cache, the size limit and expiry leave them alone.
+     */
+    val lyricsPicks: com.whiplash.music.data.lyrics.LyricsCache by lazy {
+        com.whiplash.music.data.lyrics.LyricsCache(
+            java.io.File(filesDir, "lyrics_picks"),
+            maxDiskBytes = 32L * 1024 * 1024,
+            foundTtlMs = 100L * 365 * 24 * 60 * 60 * 1000,
+        )
+    }
+
     /** Saves a song's lyrics when it finishes downloading (respects Wi-Fi-only downloads). */
     val lyricsPrefetcher: com.whiplash.music.data.lyrics.LyricsPrefetcher by lazy {
         com.whiplash.music.data.lyrics.LyricsPrefetcher(
             chain = lyricsProviderChain,
             cache = lyricsCache,
+            picks = lyricsPicks,
             preference = { settingsRepository.lyricsSource.first() },
             wifiOnly = { settingsRepository.downloadWifiOnly.first() },
             isMetered = { settingsRepository.isActiveNetworkMetered() },

@@ -115,4 +115,28 @@ class SpotifyImporterTest {
             assertTrue(e.message!!.contains("every song"))
         }
     }
+
+    @Test fun `songs whose search failed mid-import are searched again`() = runTest {
+        val tracks = listOf(SpotifyTrack("Song 1", listOf("Artist 1")), SpotifyTrack("Song 3", listOf("Artist 3")), SpotifyTrack("Missing", listOf("Nobody")))
+        val failedOnce = HashSet<String>()
+        // "Song 3" fails the first time (both tries and both queries), then works.
+        val importer = SpotifyImporter(reader, searchSongs = { q ->
+            if (q.startsWith("Song 3") && failedOnce.size < 4) { failedOnce += q + failedOnce.size; throw IOException("drop") }
+            catalogue[q].orEmpty()
+        })
+        val (matched, unmatched) = importer.match("P", tracks)
+        assertEquals(listOf("v1", "v3"), matched.map { it.id })
+        assertEquals(listOf("Missing"), unmatched.map { it.title })
+    }
+
+    @Test fun `most searches failing is a connection error, not a playlist of misses`() = runTest {
+        val tracks = listOf(SpotifyTrack("Song 1", listOf("Artist 1")), SpotifyTrack("Song 2", listOf("Artist 2")), SpotifyTrack("Song 3", listOf("Artist 3")))
+        val importer = SpotifyImporter(reader, searchSongs = { q -> if (q.startsWith("Song 1")) catalogue[q].orEmpty() else throw IOException("down") })
+        try {
+            importer.match("P", tracks)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message.orEmpty().contains("2 of 3"))
+        }
+    }
 }

@@ -691,6 +691,21 @@ class PlaybackController(
         }
     }
 
+    /** Writes the queue and current position straight away (see [stopForQuit]). */
+    private fun saveQueueNow() {
+        val store = queueStore ?: return
+        if (!restoreFinished.isCompleted) return
+        val s = _state.value
+        val position = controller?.currentPosition?.takeIf { it >= 0 } ?: s.positionMs
+        runCatching {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(QUIT_SAVE_TIMEOUT_MS) {
+                    store.write(QueueSnapshot(s.queue, s.currentIndex, position, s.autoplayIds, s.shuffleEnabled, s.repeatMode, s.durationMs))
+                }
+            }
+        }
+    }
+
     private data class SavedQueueKey(
         val queue: List<PlayableItem>,
         val index: Int,
@@ -735,6 +750,9 @@ class PlaybackController(
      * empties the player and lets go of the session so the service can stop.
      */
     fun stopForQuit() {
+        // The process ends a moment after Quit, before the debounced save
+        // would run: save the queue and the exact position now.
+        saveQueueNow()
         trackListening(_state.value.currentItem)
         flushListening()
         pendingEndReason = END_STOPPED
@@ -759,6 +777,9 @@ class PlaybackController(
         // the shuffle cycle and let Previous return to the track left.
         val sameQueue = items.size == queue.size && items.indices.all { items[it] === queue[it] }
         val leaving = queue.getOrNull(currentIndex)
+        // A queue restored after a relaunch resumes where it was only when its
+        // own song is picked again from the same queue; a new play starts at 0:00.
+        if (!(sameQueue && startIndex == currentIndex)) restoredResume = null
         queue = items.toMutableList()
         preparedIndices.clear()
         currentIndex = startIndex.coerceIn(0, queue.lastIndex)
@@ -836,8 +857,7 @@ class PlaybackController(
         when {
             queue.isEmpty() -> {
                 currentIndex = -1
-                controller?.stop()
-                controller?.clearMediaItems()
+                stopWithNothingQueued()
                 _state.update { it.copy(queue = emptyList(), currentIndex = -1, currentItem = null, isPlaying = false) }
             }
             index < currentIndex -> {
@@ -858,8 +878,7 @@ class PlaybackController(
                 if (currentIndex > queue.lastIndex) currentIndex = queue.lastIndex
                 // Paused stays paused: the next song is loaded, not started.
                 if (currentIndex >= 0) playIndex(currentIndex, startPaused = !wantsToPlay) else {
-                    controller?.stop()
-                    controller?.clearMediaItems()
+                    stopWithNothingQueued()
                     _state.update { it.copy(currentItem = null, isPlaying = false) }
                 }
             }
@@ -933,6 +952,21 @@ class PlaybackController(
         // testing: cleared the queue mid-playback, let the track finish,
         // and playback stopped instead of continuing).
         (current as? PlayableItem.YoutubeTrack)?.let { maybeExtendQueueWithRecommendations(it) }
+    }
+
+    /**
+     * The queue became empty: stop, and make sure a song still being looked
+     * up doesn't start afterwards with nothing in the queue.
+     */
+    private fun stopWithNothingQueued() {
+        resolveGeneration++
+        pausedWhileLoading = false
+        restoredResume = null
+        prefetchJob?.cancel()
+        finishPlayEvent()
+        controller?.stop()
+        controller?.clearMediaItems()
+        _state.update { it.copy(isResolvingStream = false, isBuffering = false) }
     }
 
     private fun shiftPreparedIndicesAfterInsert(insertAt: Int) {
@@ -2488,6 +2522,8 @@ class PlaybackController(
         /** How often the saved queue's position is refreshed while playing. */
         const val QUEUE_POSITION_SAVE_MS = 10_000L
         const val QUEUE_SAVE_DEBOUNCE_MS = 600L
+        /** Quit waits at most this long for the queue to be saved. */
+        const val QUIT_SAVE_TIMEOUT_MS = 400L
 
         /** Songs looked up ahead of a tap per call, and how long after the call. */
         const val MAX_WARM_UPS = 4

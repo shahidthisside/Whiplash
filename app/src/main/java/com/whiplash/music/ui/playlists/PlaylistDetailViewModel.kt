@@ -18,11 +18,17 @@ class PlaylistDetailViewModel(
     private val playlistId: Long,
 ) : ViewModel() {
 
+    /** Bumped when a new order couldn't be saved, so the Reorder sheet shows the saved order again. */
+    val reorderFailures = kotlinx.coroutines.flow.MutableStateFlow(0)
+
     /** Saves a new song order from the Reorder sheet. */
     fun reorder(items: List<PlayableItem>) {
         viewModelScope.launch {
             runCatching { libraryRepository.reorderPlaylist(playlistId, items) }
-                .onFailure { com.whiplash.music.ui.common.ToastController.show("Couldn't save the new order") }
+                .onFailure {
+                    reorderFailures.value++
+                    com.whiplash.music.ui.common.ToastController.show("Couldn't save the new order")
+                }
         }
     }
 

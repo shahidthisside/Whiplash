@@ -243,7 +243,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 | Lyrics | LRCLIB, lyrics.ovh |
 | Sync | Google Drive (Google Play services sign-in) |
 | Performance | Baseline profile |
-| Tests | 428 unit tests (JUnit) |
+| Tests | 434 unit tests (JUnit) |
 
 **Minimum SDK:** 26 (Android 8.0) · **Target SDK:** 36
 

@@ -439,6 +439,12 @@ class BackupManager(
             put("customThemeAccent", c.accent.toArgb())
             put("glassBackground", c.glassBackground.name)
             put("glassBackgroundColor", c.glassColor.toArgb())
+            put("accentCustomColor", c.accentColor.toArgb())
+        }
+        put("streamSource", settingsRepository.streamSource.first().name)
+        settingsRepository.generatedCoverConfig.first().let { c ->
+            put("generatedCoverStyle", c.style.name)
+            put("generatedCoverShuffle", c.shuffle)
         }
         put("glassOpacity", settingsRepository.glassOpacity.first().toDouble())
         put("glassLens", settingsRepository.glassLens.first().toDouble())
@@ -505,8 +511,11 @@ class BackupManager(
         runCatching { settingsRepository.setThemeVariant(com.whiplash.music.ui.theme.ThemeVariant.valueOf(s.getString("themeVariant"))) }
         runCatching { settingsRepository.setAppTheme(com.whiplash.music.ui.theme.AppTheme.valueOf(s.getString("appTheme"))) }
         runCatching {
+            // A backup from before the accent colour was saved keeps this phone's own.
+            val current = settingsRepository.customThemeColors.first()
             settingsRepository.setCustomThemeColors(
                 com.whiplash.music.ui.theme.CustomThemeColors(
+                    accentColor = if (s.has("accentCustomColor")) androidx.compose.ui.graphics.Color(s.getInt("accentCustomColor")) else current.accentColor,
                     background = androidx.compose.ui.graphics.Color(s.getInt("customThemeBackground")),
                     accent = androidx.compose.ui.graphics.Color(s.getInt("customThemeAccent")),
                     glassBackground = s.optString("glassBackground").let { name ->
@@ -533,6 +542,13 @@ class BackupManager(
                 runCatching { lyricOffsetStore?.setOffset(trackId, offsets.getLong(trackId)) }
             }
         }
+        if (s.has("streamSource")) runCatching {
+            settingsRepository.setStreamSource(com.whiplash.music.playback.provider.StreamSourcePreference.valueOf(s.getString("streamSource")))
+        }
+        if (s.has("generatedCoverStyle")) runCatching {
+            settingsRepository.setGeneratedCoverStyle(com.whiplash.music.artwork.CoverConfig.Style.valueOf(s.getString("generatedCoverStyle")))
+        }
+        if (s.has("generatedCoverShuffle")) runCatching { settingsRepository.setGeneratedCoverShuffle(s.getInt("generatedCoverShuffle")) }
         if (s.has("playerHeroArtwork")) {
             runCatching { settingsRepository.setPlayerHeroArtwork(s.getBoolean("playerHeroArtwork")) }
         }

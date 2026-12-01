@@ -252,7 +252,7 @@ class LocalSyncStore(
     companion object {
         private const val SQLITE_MAX_VARIABLES = 900
         private const val LYRIC_OFFSETS_KEY = "lyricOffsets"
-        private val CUSTOM_THEME_KEYS = listOf("customThemeBackground", "customThemeAccent", "glassBackground", "glassBackgroundColor")
+        private val CUSTOM_THEME_KEYS = listOf("customThemeBackground", "customThemeAccent", "glassBackground", "glassBackgroundColor", "accentCustomColor")
 
         /** A gallery picture stored on this phone — the only cover that can't sync. */
         fun isLocalOnlyArtwork(stored: String?): Boolean {

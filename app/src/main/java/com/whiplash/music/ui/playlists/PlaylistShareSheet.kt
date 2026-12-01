@@ -164,6 +164,8 @@ private fun send(context: Context, chooserTitle: String, text: String) {
 }
 
 private fun copy(clipboard: androidx.compose.ui.platform.ClipboardManager, text: String) {
-    clipboard.setText(AnnotatedString(text))
-    ToastController.show("Copied")
+    // A very long song list can be too big for the clipboard.
+    runCatching { clipboard.setText(AnnotatedString(text)) }
+        .onSuccess { ToastController.show("Copied") }
+        .onFailure { ToastController.show("This list is too long to copy. Use Share instead.") }
 }

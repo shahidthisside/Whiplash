@@ -179,24 +179,27 @@ class PlaylistsViewModel(
         importJob = viewModelScope.launch {
             _isImporting.value = true
             _importStatus.value = ImportStatus(ImportSource.YOUTUBE, name = null, done = 0, total = 0)
+            var saved = false
             try {
                 val imported = youtubeSearchRepository.importPlaylist(url)
                 val playlistName = imported.name.ifBlank { "Imported playlist" }
-                // Saved in one go so a cancel at this point can't leave a half playlist.
+                // Saved in one go so a cancel at this point can't leave a half
+                // playlist; once saving starts, the import finishes and says so.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    saved = true
                     val playlistId = libraryRepository.createPlaylist(playlistName)
                     sources?.record(playlistId, url)
                     libraryRepository.addAllToPlaylist(playlistId, imported.tracks)
+                    ToastController.show(
+                        if (imported.tracks.isEmpty()) {
+                            "Imported \"$playlistName\" but couldn't match any tracks"
+                        } else {
+                            "Imported \"$playlistName\" (${imported.tracks.size} songs)"
+                        },
+                    )
                 }
-                ToastController.show(
-                    if (imported.tracks.isEmpty()) {
-                        "Imported \"$playlistName\" but couldn't match any tracks"
-                    } else {
-                        "Imported \"$playlistName\" (${imported.tracks.size} songs)"
-                    },
-                )
             } catch (e: kotlinx.coroutines.CancellationException) {
-                ToastController.show("Import cancelled")
+                if (!saved) ToastController.show("Import cancelled")
                 throw e
             } catch (e: Exception) {
                 ToastController.show("Couldn't import that playlist link")
@@ -218,6 +221,7 @@ class PlaylistsViewModel(
         importJob = viewModelScope.launch {
             _isImporting.value = true
             _importStatus.value = ImportStatus(ImportSource.SPOTIFY, name = null, done = 0, total = 0)
+            var saved = false
             try {
                 val result = importer.import(link) { p ->
                     if (p is com.whiplash.music.data.spotify.SpotifyImportProgress.Matching) {
@@ -229,15 +233,13 @@ class PlaylistsViewModel(
                 when {
                     collection.tracks.isEmpty() -> ToastController.show("\"$name\" has no songs to import")
                     result.matched.isEmpty() -> ToastController.show("Couldn't find any of these songs on YouTube Music")
-                    else -> {
-                        // Created and filled in one go so leaving the screen can't
-                        // leave an empty or half-saved playlist.
-                        val playlistId = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                            libraryRepository.createPlaylist(name).also { id ->
-                                sources?.record(id, link)
-                                libraryRepository.addAllToPlaylist(id, result.matched)
-                            }
-                        }
+                    // Created, filled and its review saved in one go, so leaving the
+                    // screen or a late Cancel can't leave a half-saved import.
+                    else -> kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        saved = true
+                        val playlistId = libraryRepository.createPlaylist(name)
+                        sources?.record(playlistId, link)
+                        libraryRepository.addAllToPlaylist(playlistId, result.matched)
                         if (result.unmatched.isEmpty() && !collection.isPartial) {
                             ToastController.show("Imported \"$name\" (${songs(result.matched.size)})")
                         } else {
@@ -254,12 +256,14 @@ class PlaylistsViewModel(
                                 },
                                 onlyFirst = if (collection.isPartial) collection.tracks.size else null,
                             ))
+                            // Said here too, in case the import finished while another tab was open.
+                            ToastController.show("Imported \"$name\" (${songs(result.matched.size)}). Some songs need a look in Playlists.")
                             _openReview.value = playlistId
                         }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                ToastController.show("Import cancelled")
+                if (!saved) ToastController.show("Import cancelled")
                 throw e
             } catch (e: com.whiplash.music.data.spotify.SpotifyNotFoundException) {
                 ToastController.show("That Spotify playlist is private or no longer exists")

@@ -75,8 +75,13 @@ fun PlaylistDetailScreen(
         PlaylistShareSheet(playlist.name, tracks, app.playlistSourceStore.sourceOf(playlist.id), onDismiss = { shareOpen = false })
     }
     var reorderOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    // Fewer than two songs left (removed elsewhere): nothing to reorder, so the sheet closes for good.
+    androidx.compose.runtime.LaunchedEffect(tracks.size, loadedTracks == null) {
+        if (loadedTracks != null && tracks.size < 2) reorderOpen = false
+    }
     if (reorderOpen && tracks.size >= 2) {
-        PlaylistReorderSheet(tracks = tracks, onMove = viewModel::reorder, onDismiss = { reorderOpen = false })
+        val failures by viewModel.reorderFailures.collectAsState()
+        PlaylistReorderSheet(tracks = tracks, onMove = viewModel::reorder, onDismiss = { reorderOpen = false }, resetSignal = failures)
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     ModernPlaylistDetail(

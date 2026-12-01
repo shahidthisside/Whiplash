@@ -138,12 +138,19 @@ class MainActivity : ComponentActivity() {
 
     /** A link shared to Whiplash or opened in it; anything else (the launcher) is ignored. */
     private fun handleLinkIntent(intent: Intent?) {
-        val text = when (intent?.action) {
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
-            Intent.ACTION_VIEW -> intent.dataString
-            else -> null
-        } ?: return
-        IncomingLinks.pending.value = SharedLink.parse(text.take(MAX_SHARED_TEXT))
+        if (intent == null) return
+        // Reopened from Recents: Android hands back the intent that first
+        // started the task, so the shared song would play again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // Any app can send this; a malformed intent must never crash the launch.
+        val text = runCatching {
+            when (intent.action) {
+                Intent.ACTION_SEND -> (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT))?.toString()
+                Intent.ACTION_VIEW -> intent.dataString
+                else -> null
+            }
+        }.getOrNull() ?: return
+        IncomingLinks.pending.value = runCatching { SharedLink.parse(text.take(MAX_SHARED_TEXT)) }.getOrNull()
             ?: SharedLink.Unsupported("There's no link in what was shared")
     }
 
@@ -315,7 +322,9 @@ private fun OnboardingGate() {
     }
     Box(Modifier.fillMaxSize().background(WhiplashColors.background)) {
         if (showOnboarding == false || homeUnderneath) {
-            WhiplashApp()
+            // A shared link waits until onboarding (first run, or "Your
+            // music taste") is closed, so it's never acted on out of sight.
+            WhiplashApp(linksReady = showOnboarding == false && com.whiplash.music.ui.onboarding.OnboardingController.request == null)
         }
         AnimatedVisibility(
             visible = showOnboarding == true,
@@ -348,7 +357,7 @@ private fun OnboardingGate() {
 @androidx.compose.foundation.ExperimentalFoundationApi
 @androidx.compose.foundation.layout.ExperimentalLayoutApi
 @Composable
-private fun WhiplashApp() {
+private fun WhiplashApp(linksReady: Boolean = true) {
     val context = LocalContext.current
     val mainScope = androidx.compose.runtime.rememberCoroutineScope()
     val app = context.applicationContext as WhiplashApplication
@@ -360,7 +369,7 @@ private fun WhiplashApp() {
     )
     val playbackState by playerViewModel.state.collectAsState()
     val lyricsViewModel: com.whiplash.music.ui.player.LyricsViewModel = viewModel(
-        factory = com.whiplash.music.ui.player.LyricsViewModelFactory(app.playbackController, app.lyricsProviderChain, app.settingsRepository, app.lyricOffsetStore, app.lyricsCache, app.lrcLibProvider),
+        factory = com.whiplash.music.ui.player.LyricsViewModelFactory(app.playbackController, app.lyricsProviderChain, app.settingsRepository, app.lyricOffsetStore, app.lyricsCache, app.lrcLibProvider, app.lyricsPicks),
     )
     val lyrics by lyricsViewModel.lyrics.collectAsState()
     val lyricOffsetMs by lyricsViewModel.lyricOffsetMs.collectAsState()
@@ -372,8 +381,10 @@ private fun WhiplashApp() {
             onSearch = lyricsViewModel::searchLyrics,
             onPick = lyricsViewModel::useCandidate,
             onCloseSearch = lyricsViewModel::clearSearch,
+            onUseAutomatic = lyricsViewModel::useAutomatic,
         )
     }
+    val lyricsPicked by lyricsViewModel.picked.collectAsState()
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     // Bumped when the Library tab is tapped again, to close an album/artist page.
@@ -429,13 +440,16 @@ private fun WhiplashApp() {
     // A link shared to Whiplash or opened in it (see MainActivity.handleLinkIntent).
     var pendingImportLink by remember { mutableStateOf<String?>(null) }
     val incomingLink by IncomingLinks.pending.collectAsState()
-    LaunchedEffect(incomingLink) {
+    LaunchedEffect(incomingLink, linksReady) {
+        if (!linksReady) return@LaunchedEffect
         val link = incomingLink ?: return@LaunchedEffect
         IncomingLinks.pending.value = null
         showReplay = false
         historyTab = null
         when (link) {
-            is SharedLink.Song -> mainScope.launch {
+            // Not the screen's scope: a song still being looked up keeps
+            // going if the activity is recreated meanwhile.
+            is SharedLink.Song -> com.whiplash.music.ui.common.UiActionScope.scope.launch {
                 com.whiplash.music.ui.common.ToastController.show("Opening song…")
                 val track = app.sharedSongResolver.resolve(link.videoId)
                 if (track == null) {
@@ -1200,6 +1214,7 @@ private fun WhiplashApp() {
                         onResetLyricOffset = lyricsViewModel::resetLyricOffset,
                         lyricsSearch = lyricsSearch,
                         lyricsActions = lyricsActions,
+                        lyricsPicked = lyricsPicked,
                         playbackSpeed = playbackSpeed,
                         onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
                         onPreviewPlaybackSpeed = playerViewModel::previewPlaybackSpeed,

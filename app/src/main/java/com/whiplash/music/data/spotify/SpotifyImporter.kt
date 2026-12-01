@@ -92,34 +92,66 @@ class SpotifyImporter(
             try { searchVideos?.invoke(query) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
         }
 
-        val results = tracks.map { track ->
-            async {
-                var hit: SpotifyMatcher.Match? = null
-                var anyAnswer = false
-                val seen = mutableListOf<MatchCandidate>()
-                for (query in listOf(SpotifyMatcher.query(track), SpotifyMatcher.titleQuery(track)).distinct()) {
-                    val candidates = search(query) ?: continue
+        class Outcome(val hit: SpotifyMatcher.Match?, val answered: Boolean, val seen: List<MatchCandidate>)
+
+        suspend fun matchOne(track: SpotifyTrack): Outcome {
+            var hit: SpotifyMatcher.Match? = null
+            var anyAnswer = false
+            val seen = mutableListOf<MatchCandidate>()
+            for (query in listOf(SpotifyMatcher.query(track), SpotifyMatcher.titleQuery(track)).distinct()) {
+                val candidates = search(query) ?: continue
+                anyAnswer = true
+                seen += candidates
+                hit = SpotifyMatcher.best(track, candidates)
+                if (hit != null) break
+            }
+            if (hit == null && searchVideos != null) {
+                val videos = videoSearch(SpotifyMatcher.query(track))
+                if (videos != null) {
                     anyAnswer = true
-                    seen += candidates
-                    hit = SpotifyMatcher.best(track, candidates)
-                    if (hit != null) break
+                    seen += videos.filter { it.kind != com.whiplash.music.recommend.UploadKind.USER_VIDEO }
+                    hit = SpotifyMatcher.best(track, videos.filter { it.kind == com.whiplash.music.recommend.UploadKind.OFFICIAL_VIDEO })
                 }
-                if (hit == null && searchVideos != null) {
-                    val videos = videoSearch(SpotifyMatcher.query(track))
-                    if (videos != null) {
-                        anyAnswer = true
-                        seen += videos.filter { it.kind != com.whiplash.music.recommend.UploadKind.USER_VIDEO }
-                        hit = SpotifyMatcher.best(track, videos.filter { it.kind == com.whiplash.music.recommend.UploadKind.OFFICIAL_VIDEO })
-                    }
+            }
+            return Outcome(hit, anyAnswer, seen)
+        }
+
+        val first = tracks.map { track ->
+            async {
+                matchOne(track).also { o ->
+                    // Songs whose searches all failed are counted once they're retried below.
+                    if (o.answered) onProgress(SpotifyImportProgress.Matching(name, done.incrementAndGet(), tracks.size))
                 }
-                if (!anyAnswer) failures.incrementAndGet()
-                onDecided(track, hit?.candidate?.track)
-                if (hit == null) onAlternatives(track, SpotifyMatcher.alternatives(track, seen))
-                onProgress(SpotifyImportProgress.Matching(name, done.incrementAndGet(), tracks.size))
-                track to hit?.candidate?.track
             }
         }.awaitAll()
 
+        // A connection that dropped part way leaves songs with no answer at
+        // all. They're searched once more, so they aren't listed as "not on
+        // YouTube Music" when the search itself failed.
+        val unanswered = tracks.indices.filter { !first[it].answered }
+        if (unanswered.isNotEmpty() && unanswered.size < tracks.size) {
+            delay(RETRY_DELAY_MS)
+            unanswered.forEach { i -> listOf(SpotifyMatcher.query(tracks[i]), SpotifyMatcher.titleQuery(tracks[i])).forEach { searches.remove(it) } }
+        }
+        val outcomes = first.toMutableList()
+        if (unanswered.size < tracks.size) {
+            unanswered.map { i -> async { i to matchOne(tracks[i]) } }.awaitAll().forEach { (i, o) -> outcomes[i] = o }
+        }
+        val results = tracks.mapIndexed { i, track ->
+            val o = outcomes[i]
+            if (!o.answered) failures.incrementAndGet()
+            if (!first[i].answered) onProgress(SpotifyImportProgress.Matching(name, done.incrementAndGet(), tracks.size))
+            onDecided(track, o.hit?.candidate?.track)
+            if (o.hit == null) onAlternatives(track, SpotifyMatcher.alternatives(track, o.seen))
+            track to o.hit?.candidate?.track
+        }
+
+        // Still many songs with no answer: the connection is the problem, not
+        // the songs. Failing lets the listener try again instead of saving a
+        // playlist with most songs wrongly listed as missing.
+        if (failures.get() * 2 > tracks.size && failures.get() < tracks.size) {
+            throw IOException("YouTube Music search failed for ${failures.get()} of ${tracks.size} songs")
+        }
         if (failures.get() == tracks.size) throw IOException("YouTube Music search failed for every song")
         val seen = HashSet<String>()
         val matched = results.mapNotNull { it.second }.filter { seen.add(it.id) }

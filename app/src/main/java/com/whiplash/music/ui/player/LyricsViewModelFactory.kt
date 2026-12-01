@@ -15,9 +15,10 @@ class LyricsViewModelFactory(
     private val lyricOffsetStore: com.whiplash.music.data.repository.LyricOffsetStore,
     private val lyricsCache: com.whiplash.music.data.lyrics.LyricsCache,
     private val lrcLib: com.whiplash.music.playback.provider.lrclib.LrcLibProvider? = null,
+    private val picks: com.whiplash.music.data.lyrics.LyricsCache = lyricsCache,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         @Suppress("UNCHECKED_CAST")
-        return LyricsViewModel(controller, providerChain, settingsRepository, lyricOffsetStore, lyricsCache, lrcLib) as T
+        return LyricsViewModel(controller, providerChain, settingsRepository, lyricOffsetStore, lyricsCache, lrcLib, picks) as T
     }
 }

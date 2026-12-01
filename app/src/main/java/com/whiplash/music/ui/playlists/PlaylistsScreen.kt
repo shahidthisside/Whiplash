@@ -329,7 +329,8 @@ fun PlaylistsScreen(
         )
     }
 
-    if (showImportDialog) {
+    // Keyed by the shared link, so a second link shared while the sheet is open replaces the first.
+    if (showImportDialog) androidx.compose.runtime.key(importPrefill) {
         PlaylistImportSheet(
             onImport = { url ->
                 viewModel.importPlaylist(url)

@@ -47,7 +47,14 @@ class LyricsViewModel(
     private val lyricOffsetStore: com.whiplash.music.data.repository.LyricOffsetStore,
     private val lyricsCache: LyricsCache,
     private val lrcLib: LrcLibProvider? = null,
+    /** Lyrics picked in Search lyrics; kept apart from the cache so Clear cache and expiry don't drop them. */
+    private val picks: LyricsCache = lyricsCache,
 ) : ViewModel() {
+
+    private val _picked = MutableStateFlow(false)
+
+    /** Whether the current song shows lyrics picked in Search lyrics. */
+    val picked: StateFlow<Boolean> = _picked
 
     /** Bumped by [retry] and [useCandidate] to look the current song up again. */
     private val reload = MutableStateFlow(0)
@@ -62,6 +69,7 @@ class LyricsViewModel(
     ) { item, source, _ -> item to source }
         .flatMapLatest { (item, source) ->
             if (item == null) {
+                _picked.value = false
                 flowOf<LyricsLookup?>(null)
             } else {
                 // The source preference is part of the key, so switching providers
@@ -71,7 +79,9 @@ class LyricsViewModel(
                 kotlinx.coroutines.flow.flow<LyricsLookup?> {
                     // Memory hit is instant; a disk hit is a small GZIP read, off the main thread.
                     // Lyrics the listener picked in Search lyrics win over any lookup.
-                    val cached = withContext(Dispatchers.IO) { lyricsCache.get(manualKey) ?: lyricsCache.get(key) }
+                    val pick = withContext(Dispatchers.IO) { picks.get(manualKey) ?: lyricsCache.get(manualKey) }
+                    _picked.value = pick != null
+                    val cached = pick ?: withContext(Dispatchers.IO) { lyricsCache.get(key) }
                     if (cached != null) {
                         emit(cached)
                     } else {
@@ -148,7 +158,9 @@ class LyricsViewModel(
         searchJob = viewModelScope.launch {
             _search.value = try {
                 LyricsSearchState.Results(provider.search(title, artist))
-            } catch (e: java.io.IOException) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 LyricsSearchState.Failed
             }
         }
@@ -160,7 +172,22 @@ class LyricsViewModel(
         val lookup = LyricsLookup(candidate.result, com.whiplash.music.data.lyrics.LyricsSourcePreference.LRCLIB.name)
         clearSearch()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { lyricsCache.put(LyricsQuery.manualKey(item.source, item.id), lookup) }
+            withContext(Dispatchers.IO) { picks.put(LyricsQuery.manualKey(item.source, item.id), lookup) }
+            reload.update { it + 1 }
+        }
+    }
+
+    /** Drops the lyrics picked for the current song and looks them up automatically again. */
+    fun useAutomatic() {
+        val item = controller.state.value.currentItem ?: return
+        viewModelScope.launch {
+            val manualKey = LyricsQuery.manualKey(item.source, item.id)
+            val source = settingsRepository.lyricsSource.first()
+            withContext(Dispatchers.IO) {
+                picks.remove(manualKey)
+                lyricsCache.remove(manualKey)
+                lyricsCache.remove(LyricsQuery.cacheKey(source, item.source, item.id))
+            }
             reload.update { it + 1 }
         }
     }

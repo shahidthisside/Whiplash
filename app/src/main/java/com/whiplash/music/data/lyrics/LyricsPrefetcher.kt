@@ -22,6 +22,8 @@ class LyricsPrefetcher(
     private val preference: suspend () -> LyricsSourcePreference,
     private val wifiOnly: suspend () -> Boolean,
     private val isMetered: () -> Boolean,
+    /** Where Search lyrics picks are kept (see WhiplashApplication.lyricsPicks). */
+    private val picks: LyricsCache = cache,
 ) {
     private val lock = Mutex()
 
@@ -30,7 +32,8 @@ class LyricsPrefetcher(
         if (wifiOnly() && isMetered()) return@withLock false
         val source = preference()
         val key = LyricsQuery.cacheKey(source, MediaSource.YOUTUBE, id)
-        if (cache.get(LyricsQuery.manualKey(MediaSource.YOUTUBE, id)) != null || cache.get(key) != null) {
+        val manual = LyricsQuery.manualKey(MediaSource.YOUTUBE, id)
+        if (picks.get(manual) != null || cache.get(manual) != null || cache.get(key) != null) {
             return@withLock false
         }
         cache.put(key, chain.lookup(source, title, artist, durationMs))

@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Settings › Appearance › Covers for songs without art: Vivid, Pastel, Moody or Plain, Shuffle colours for a new set, and Reset.
 - **Search lyrics.** From the lyrics ⋯ menu, or when lyrics couldn't be found, edit the song name and artist and pick the right lyrics from LRCLIB. Synced results are listed first. The pick is kept for that song.
 - **Try again** on "Couldn't load lyrics" and "Lyrics unavailable".
+- **Use automatic lyrics** in the lyrics ⋯ menu, after picking lyrics in Search lyrics, goes back to the lyrics found automatically. Picked lyrics are kept apart from the cache, so Clear cache and the cache size limit no longer remove them.
 - **Reorder a playlist.** On a playlist's page, the reorder button opens its songs with drag handles, like the queue. Each move is saved straight away and syncs like any other playlist change.
 - **Open and share links in Whiplash.** Share a link from another app to Whiplash, or open one with it:
   - a YouTube or YouTube Music song plays (a song shared from inside a playlist plays that song);
@@ -101,6 +102,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reset recommendations could bring back some of what it had forgotten.
 - Opening the app after a few hours showed empty Speed dial tiles until the covers downloaded again. Covers already seen now show straight away, even offline. They're kept in a 200 MB cache, and the oldest go first when it's full.
 - YouTube Music search recovers by itself after a failed version lookup.
+- Removing the last song from the queue while it was still loading started it anyway.
+- After a relaunch, playing the restored song again from another list started at its saved position instead of the beginning.
+- Quit could lose the last few seconds of the saved position and a queue change made just before.
+- Songs waiting in an album or playlist download started on mobile data when Wi-Fi-only downloads was on and the phone had left Wi-Fi.
+- A bulk download that included a song already downloaded deleted it and downloaded it again.
+- Backup, restore and Drive sync now keep the custom accent colour, the stream source and the generated-cover style. Restoring used to reset the accent colour.
+- Saving many songs to a playlist at once (imports, Save to Playlists) cleared details already saved for those songs, such as the explicit mark.
+- Spotify import: songs whose search failed because the connection dropped are searched again instead of being listed as not on YouTube Music. When most searches fail, the import says so instead of saving a mostly empty playlist. A Cancel tapped while the playlist was being saved no longer loses its review.
+- Deleting a playlist from an album menu or through sync now also forgets its import review and source link.
+- Shared links: reopening Whiplash from Recents no longer plays the shared song again; text shared by some apps is now read; a malformed link can't crash the app; a link opened during onboarding waits until it closes.
+- Lyrics lookups now have a 15-second limit and stop as soon as the song changes.
+- Reorder songs works with TalkBack (Move up and Move down), and goes back to the saved order if a move couldn't be saved.
+- Copying a very long playlist song list no longer crashes; it says to use Share instead.
 - Deleting a playlist made with Save to Playlists left the album or playlist marked as saved. Its menu could still offer Remove from Playlists.
 - Lyrics:
   - Songs whose YouTube title has extra text, such as "(feat. …)", "(Remix)" or "(Official Video)", or that credit several artists, often found no lyrics. The cleaned title and main artist are now tried, then an LRCLIB search whose results are checked against the song.

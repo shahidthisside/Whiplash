@@ -272,8 +272,30 @@ class DownloadManager(
         // _inFlightTracks immediately, still shows its progress row, and is
         // still individually cancellable while it waits its turn.
         transferSemaphore.withPermit {
+            // Checked again now that this track's turn has come: a song
+            // already saved isn't fetched again (that would delete the
+            // working copy first), and one queued on Wi-Fi doesn't start
+            // after the phone moved to mobile data with Wi-Fi only on.
+            if (isAlreadyDownloaded(track.id)) {
+                _progress.update { it - track.id }
+                return@withPermit
+            }
+            if (isBlockedByWifiOnly()) {
+                _progress.update { it - track.id }
+                if (!wifiOnlySkipToastShown.getAndSet(true)) showWifiOnlyToast()
+                return@withPermit
+            }
+            wifiOnlySkipToastShown.set(false)
             runDownloadTransfer(track)
         }
+    }
+
+    /** Shown once per run of skipped tracks, not once per song. */
+    private val wifiOnlySkipToastShown = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private suspend fun isAlreadyDownloaded(id: String): Boolean {
+        val row = runCatching { downloadDao.getById(id) }.getOrNull() ?: return false
+        return row.status == DownloadStatus.COMPLETED && runCatching { java.io.File(row.filePath).length() > 0 }.getOrDefault(false)
     }
 
     private suspend fun runDownloadTransfer(track: PlayableItem.YoutubeTrack) {

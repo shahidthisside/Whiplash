@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
@@ -108,6 +109,8 @@ fun LyricsScreen(
     onSetLyricStrip: (Boolean) -> Unit = {},
     search: com.whiplash.music.data.lyrics.LyricsSearchState = com.whiplash.music.data.lyrics.LyricsSearchState.Idle,
     actions: LyricsActions? = null,
+    /** The lyrics shown were picked in Search lyrics. */
+    picked: Boolean = false,
 ) {
     BackHandler(onBack = onClose)
     var searchOpen by remember { mutableStateOf(false) }
@@ -198,6 +201,7 @@ fun LyricsScreen(
                 showLyricStrip = showLyricStrip,
                 onSetLyricStrip = onSetLyricStrip,
                 onSearch = openSearch,
+                onUseAutomatic = if (picked) actions?.onUseAutomatic else null,
             )
             LyricsBody(
                 result = lyrics,
@@ -260,6 +264,7 @@ private fun LyricsTopBar(
     showLyricStrip: Boolean,
     onSetLyricStrip: (Boolean) -> Unit,
     onSearch: (() -> Unit)? = null,
+    onUseAutomatic: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val synced = lyrics is LyricsResult.Synced
@@ -299,6 +304,17 @@ private fun LyricsTopBar(
                     modifier = Modifier.clickable(role = Role.Button) {
                         menuOpen = false
                         onSearch()
+                    },
+                ) {}
+            }
+            if (onUseAutomatic != null) {
+                LyricsOptionRow(
+                    icon = Icons.Filled.Refresh,
+                    label = "Use automatic lyrics",
+                    subtitle = "Forget the lyrics you picked for this song",
+                    modifier = Modifier.clickable(role = Role.Button) {
+                        menuOpen = false
+                        onUseAutomatic()
                     },
                 ) {}
             }

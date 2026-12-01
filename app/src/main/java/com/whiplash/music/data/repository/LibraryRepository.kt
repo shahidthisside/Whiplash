@@ -66,7 +66,8 @@ class LibraryRepository(
 
     /** Caches metadata for a YouTube track so it can be resolved later by id alone. */
     suspend fun cacheSong(track: PlayableItem.YoutubeTrack) {
-        songDao.upsert(track.toSongEntity(System.currentTimeMillis()))
+        val fresh = track.toSongEntity(System.currentTimeMillis())
+        songDao.upsert(mergeSongDetails(runCatching { songDao.getById(track.id) }.getOrNull(), fresh))
     }
 
     private fun PlayableItem.YoutubeTrack.toSongEntity(now: Long) = SongEntity(
@@ -406,8 +407,13 @@ class LibraryRepository(
     suspend fun addAllToPlaylist(playlistId: Long, items: List<PlayableItem>): Int {
         if (items.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        val songs = items.filterIsInstance<PlayableItem.YoutubeTrack>().map { it.toSongEntity(now) }
-        if (songs.isNotEmpty()) songDao.upsertAll(songs)
+        val fresh = items.filterIsInstance<PlayableItem.YoutubeTrack>().distinctBy { it.id }.map { it.toSongEntity(now) }
+        if (fresh.isNotEmpty()) {
+            // Details already saved (album and artist ids, explicit flag from
+            // sync) are kept, not wiped by the lighter search result.
+            val saved = fresh.map { it.id }.chunked(SQLITE_MAX_VARIABLES).flatMap { songDao.getByIds(it) }.associateBy { it.id }
+            songDao.upsertAll(fresh.map { mergeSongDetails(saved[it.id], it) })
+        }
         return playlistDao.addTracks(playlistId, items.map { it.id to it.source.toEntity() }, now)
     }
 
@@ -617,4 +623,21 @@ class LibraryRepository(
 fun favoriteKey(id: String, source: com.whiplash.music.domain.model.MediaSource): String {
     val same = if (source == com.whiplash.music.domain.model.MediaSource.DOWNLOAD) com.whiplash.music.domain.model.MediaSource.YOUTUBE else source
     return "${same.name}:$id"
+}
+
+/**
+ * A song's saved details updated with a newer copy: the newer title, artist
+ * and cover win, but fields the newer copy doesn't know (album and artist
+ * ids, the explicit flag, an album or cover it lacks) keep their saved value.
+ */
+internal fun mergeSongDetails(saved: SongEntity?, fresh: SongEntity): SongEntity {
+    if (saved == null) return fresh
+    return fresh.copy(
+        album = fresh.album ?: saved.album,
+        artworkUrl = fresh.artworkUrl ?: saved.artworkUrl,
+        durationMs = fresh.durationMs.takeIf { it > 0 } ?: saved.durationMs,
+        albumId = fresh.albumId ?: saved.albumId,
+        artistId = fresh.artistId ?: saved.artistId,
+        isExplicit = fresh.isExplicit || saved.isExplicit,
+    )
 }

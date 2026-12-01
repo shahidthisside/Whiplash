@@ -283,6 +283,11 @@ class SettingsRepository(context: Context) {
         dataStore.edit { prefs -> prefs[GENERATED_COVER_STYLE_KEY] = style.name }
     }
 
+    /** Sets the generated-cover colour set directly (backup restore). */
+    suspend fun setGeneratedCoverShuffle(value: Int) {
+        dataStore.edit { prefs -> prefs[GENERATED_COVER_SHUFFLE_KEY] = value.coerceIn(0, 9_999) }
+    }
+
     /** New colours for every generated cover; [reset] goes back to the original ones. */
     suspend fun shuffleGeneratedCovers(reset: Boolean = false) {
         dataStore.edit { prefs ->

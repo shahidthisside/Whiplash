@@ -53,6 +53,8 @@ class LyricsActions(
     val onSearch: (title: String, artist: String) -> Unit,
     val onPick: (LyricsCandidate) -> Unit,
     val onCloseSearch: () -> Unit,
+    /** Drops a picked result and goes back to the automatic lookup. */
+    val onUseAutomatic: () -> Unit = {},
 )
 
 /**
