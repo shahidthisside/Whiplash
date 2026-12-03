@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
+### Highlights
+- **Import from Spotify:** paste or share a public Spotify playlist or album link. No Spotify account is needed, and songs without an exact match get a list of close suggestions.
+- **Share, reorder and open links:** share a playlist as a YouTube link or a song list, drag songs to reorder a playlist, and open YouTube, YouTube Music and Spotify links in Whiplash.
+- **Better lyrics:** more songs find their lyrics, Search lyrics fixes wrong or missing ones, and downloaded songs keep their lyrics offline.
+- **Covers for songs without art**, and covers that stay on Home after a break.
+- **Faster and lighter on data**, with many fixes to songs on your phone, playback, downloads, backup and sync.
+
 ### Added
 - **Import from Spotify.** Paste a link to a public Spotify playlist or album, or a `spotify.link` share link, in Playlists › Import. No Spotify account is needed. Each song is found on YouTube Music by its name and artists and saved as a normal playlist in Spotify's order.
   - Playlists longer than 100 songs come over in full.

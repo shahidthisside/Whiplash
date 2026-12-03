@@ -23,7 +23,7 @@ Designed and built from scratch by **Shahid Ansari** with Kotlin, Jetpack Compos
 
 ## Contents
 
-- [What's new in 1.1.0](#whats-new-in-110)
+- [What's new in 1.2.0](#whats-new-in-120)
 - [Screenshots](#screenshots)
 - [Features](#features)
 - [Stream sources](#stream-sources)
@@ -45,16 +45,14 @@ Only APKs from these two places are official. They are signed with the author's 
 
 ---
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-1.1.0 is the biggest update so far.
-
-- **Redesigned app:** a new Now Playing screen, navigation bar and mini player, and new Home, Search, Library, Favorites, Playlists and Settings pages.
-- **Eight themes**, including Liquid Glass.
-- **Autoplay and Quick Picks that learn** what you finish and skip.
-- **Full-screen synced lyrics** with word-by-word highlighting.
-- **Monthly Replay** and **optional Google Drive sync**.
-- **A second stream source** (YouTube direct), and a playback engine built for weak connections.
+- **Import from Spotify:** paste or share a public Spotify playlist or album link. No Spotify account is needed. Songs without an exact match are listed with close suggestions you can add.
+- **Share and reorder playlists:** share a playlist as a YouTube link or a song list, and drag songs to change the order.
+- **Open links in Whiplash:** share a YouTube, YouTube Music or Spotify link to Whiplash to play the song, open the album, playlist or artist, or import a Spotify playlist.
+- **Better lyrics:** more songs find their lyrics, Search lyrics lets you pick the right ones, and downloaded songs keep their lyrics offline.
+- **Covers for songs without art**, and covers that stay on Home after a break.
+- **Faster and lighter on data**, with many fixes to songs on your phone, playback, downloads, backup and sync.
 
 The full list is in the [changelog](CHANGELOG.md).
 
@@ -114,6 +112,7 @@ The full list is in the [changelog](CHANGELOG.md).
   - Per-song timing.
   - The current line above the seek bar, if you want it.
 - Lyrics come from LRCLIB with lyrics.ovh as a fallback. They're cached for offline use and never made up.
+- Search lyrics: edit the song name and artist and pick the right lyrics from LRCLIB, or go back to the automatic ones. Downloaded songs save their lyrics so they work offline.
 - The queue has sections (played, now playing, from autoplay), drag to reorder, swipe to remove with undo, and shuffle up next.
 
 ### Search and Explore
@@ -131,6 +130,7 @@ The full list is in the [changelog](CHANGELOG.md).
   - grid or list view
   - import from a Spotify, YouTube or YouTube Music link, with no Spotify account needed
   - drag to reorder
+  - share as a YouTube link or a song list
 - Share a YouTube, YouTube Music or Spotify link to Whiplash to play the song, open the album, playlist or artist, or import a Spotify playlist.
 - Favorites, including adding or removing a whole album or playlist.
 - Multi-select across song, album and playlist lists.
@@ -150,6 +150,7 @@ The full list is in the [changelog](CHANGELOG.md).
   - Rosé Pine Dawn
   - Custom
 - Accent colours with a colour picker.
+- Generated covers for songs with no art: Vivid, Pastel, Moody or Plain.
 - Liquid Glass: see-through glass with adjustable tint and lens strength, and a glass player and tab bar.
 - Reduce animations, for less motion.
 - First-run onboarding: pick your languages, genres and artists, so Home is personal from the first launch.
