@@ -74,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.whiplash.music.ui.home.HomeScreen
@@ -746,9 +747,19 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                   .fillMaxSize()
                   .then(if (glass) Modifier.glassSource(glassBackdrop).appBackground() else Modifier),
           ) {
+          val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
           Box(
               modifier = Modifier
-                  .padding(innerPadding)
+                  .absolutePadding(
+                      left = innerPadding.calculateLeftPadding(layoutDirection),
+                      top = innerPadding.calculateTopPadding(),
+                      right = innerPadding.calculateRightPadding(layoutDirection),
+                      // The flat tab bar sits at the bottom of this box and adds
+                      // the navigation bar's height itself; padding for it here
+                      // too left an empty band above the system buttons. Liquid
+                      // Glass draws its bar outside this box, so it keeps it.
+                      bottom = if (glass) innerPadding.calculateBottomPadding() else 0.dp,
+                  )
                   .fillMaxSize()
                   // Hidden from TalkBack while the Replay story covers it.
                   .then(if (showReplay) Modifier.clearAndSetSemantics {} else Modifier),
