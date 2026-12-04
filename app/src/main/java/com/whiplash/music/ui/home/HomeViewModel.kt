@@ -64,6 +64,8 @@ class HomeViewModel(
     /** The connection right now, for deciding whether a launch refresh is worth it. */
     private val network: () -> QuickPicksRefreshPolicy.Network = { QuickPicksRefreshPolicy.Network.UNMETERED },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Mixes and the reason-based shelves; null in tests that don't need them. */
+    private val feed: HomeFeedSources? = null,
 ) : ViewModel() {
 
     // The saved Speed dial, until the live one from history arrives.
@@ -148,11 +150,8 @@ class HomeViewModel(
             kotlinx.coroutines.flow.combine(
                 libraryRepository.observePinned(),
                 libraryRepository.observeRecentlyPlayed(limit = SPEED_DIAL_FETCH),
-                kotlinx.coroutines.flow.combine(
-                    settingsRepository.speedDialPaging,
-                    settingsRepository.speedDialPageCount,
-                    settingsRepository.speedDialGridCount,
-                ) { on, pages, perPage -> perPage * (if (on) pages else 1) },
+                // Jump back in shows 8; See all shows up to this many.
+                kotlinx.coroutines.flow.flowOf(JUMP_BACK_IN_MAX),
             ) { pinned, recent, max ->
                 // Real, reported bug: this used to dedup by the raw
                 // (item.source, item.id) pair — the exact same YOUTUBE/DOWNLOAD
@@ -263,7 +262,7 @@ class HomeViewModel(
     /** One card on a shelf: a song (plays on tap) or an album/playlist (opens on tap). */
     sealed interface ShelfItem {
         val key: String
-        data class Track(val track: PlayableItem.YoutubeTrack) : ShelfItem {
+        data class Track(val track: PlayableItem) : ShelfItem {
             override val key get() = "t:${track.id}"
         }
         data class Collection(val collection: com.whiplash.music.domain.model.YoutubePlaylistResult) : ShelfItem {
@@ -296,13 +295,9 @@ class HomeViewModel(
         _isLoadingShelves.value = true
         try {
             if (reset || shelfPlan == null) {
-                val history = withTimeoutOrNull(5_000L) {
-                    libraryRepository.observeRecentlyPlayed(limit = 50).first()
-                } ?: emptyList()
-                shelfPlan = com.whiplash.music.domain.model.planHomeShelves(
-                    com.whiplash.music.domain.model.rankArtists(history.map { it.artist }, MAX_SHELF_ARTISTS),
-                )
+                shelfPlan = buildShelfPlan()
                 nextShelfIndex = 0
+                shelfShownKeys.clear()
                 if (reset) _shelves.value = emptyList()
             }
             val plan = shelfPlan.orEmpty()
@@ -312,9 +307,17 @@ class HomeViewModel(
             while (loaded.isEmpty() && nextShelfIndex < plan.size) {
                 val page = plan.subList(nextShelfIndex, minOf(nextShelfIndex + com.whiplash.music.domain.model.SHELVES_PER_PAGE, plan.size))
                 nextShelfIndex += page.size
-                loaded += coroutineScope {
+                val fetched = coroutineScope {
                     page.map { spec -> async { loadShelf(spec) } }.awaitAll()
                 }.filterNotNull()
+                // An item already on an earlier shelf isn't shown again, and a
+                // shelf left with too little after that is dropped.
+                for (shelf in fetched) {
+                    val fresh = shelf.items.filter { it.key !in shelfShownKeys }
+                    if (fresh.size < MIN_SHELF_ITEMS) continue
+                    fresh.forEach { shelfShownKeys += it.key }
+                    loaded += shelf.copy(items = fresh)
+                }
             }
             if (loaded.isNotEmpty()) {
                 val seen = _shelves.value.map { it.spec.key }.toSet()
@@ -326,18 +329,70 @@ class HomeViewModel(
         }
     }
 
+    /** Keys of every item on a shelf so far, so later shelves don't repeat them. */
+    private val shelfShownKeys = HashSet<String>()
+
+    /** The shelf plan: top artists (with a finished song each), favourites and onboarding taste. */
+    private suspend fun buildShelfPlan(): List<com.whiplash.music.domain.model.ShelfSpec> {
+        val history = withTimeoutOrNull(5_000L) {
+            libraryRepository.observeRecentlyPlayed(limit = 50).first()
+        } ?: emptyList()
+        val names = com.whiplash.music.domain.model.rankArtists(
+            history.map { it.artist }, MAX_SHELF_ARTISTS, { com.whiplash.music.domain.model.shelfArtistName(it) },
+        )
+        val top = runCatching { feed?.dao?.topCompleted(clock() - 60L * DAY_MS, 60) }.rethrowCancellation().getOrNull().orEmpty()
+        fun key(name: String) = com.whiplash.music.domain.model.artistMatchKey(com.whiplash.music.domain.model.shelfArtistName(name))
+        val artists = names.map { name ->
+            val k = key(name)
+            val seed = top.firstOrNull { key(it.artist) == k }?.trackId
+                ?: history.firstOrNull { key(it.artist) == k && it is PlayableItem.YoutubeTrack }?.id
+            com.whiplash.music.domain.model.ShelfArtist(name, seed.takeIf { feed != null })
+        }
+        val hasFavorites = withTimeoutOrNull(3_000L) { libraryRepository.observeFavorites().first() }.orEmpty().isNotEmpty()
+        val taste = buildList {
+            settingsRepository.tasteGenres.first().forEach { name ->
+                com.whiplash.music.ui.onboarding.OnboardingCatalog.genre(name)?.let { add(com.whiplash.music.domain.model.TasteShelf("$name playlists", "${it.query} playlist")) }
+            }
+            settingsRepository.tasteLanguages.first().forEach { lang ->
+                add(com.whiplash.music.domain.model.TasteShelf("Popular in $lang", "${lang.lowercase()} hits playlist"))
+            }
+        }
+        return com.whiplash.music.domain.model.planHomeShelves(artists, taste, hasFavorites)
+    }
+
     /** One shelf's items, or null when the search failed or found nothing. */
     private suspend fun loadShelf(spec: com.whiplash.music.domain.model.ShelfSpec): HomeShelf? {
         val items: List<ShelfItem> = runCatching {
-            when (spec.kind) {
-                com.whiplash.music.domain.model.ShelfKind.ALBUMS ->
-                    youtubeSearchRepository.searchAlbums(spec.query).map { ShelfItem.Collection(it) }
-                com.whiplash.music.domain.model.ShelfKind.PLAYLISTS ->
-                    youtubeSearchRepository.searchPlaylists(spec.query).map { ShelfItem.Collection(it) }
-                com.whiplash.music.domain.model.ShelfKind.SONGS ->
-                    youtubeSearchRepository.search(spec.query).let { found ->
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { found.withoutNearDuplicates() }
-                    }.map { ShelfItem.Track(it) }
+            when (spec.source) {
+                com.whiplash.music.domain.model.ShelfSource.FORGOTTEN -> {
+                    val old = feed?.dao?.forgottenFavorites(clock() - FORGOTTEN_AFTER_MS, 2, MAX_SHELF_ITEMS * 2).orEmpty()
+                    libraryRepository.youtubeTracks(old.map { it.trackId }).map { ShelfItem.Track(it) }
+                }
+                com.whiplash.music.domain.model.ShelfSource.FAVORITES ->
+                    withTimeoutOrNull(3_000L) { libraryRepository.observeFavorites().first() }.orEmpty()
+                        .map { ShelfItem.Track(it) }
+                com.whiplash.music.domain.model.ShelfSource.RELATED -> {
+                    val seed = spec.seedId ?: return@runCatching emptyList()
+                    val seedArtist = com.whiplash.music.domain.model.artistMatchKey(spec.query)
+                    val found = feed?.related?.invoke(seed).orEmpty().filter {
+                        com.whiplash.music.domain.model.artistMatchKey(com.whiplash.music.domain.model.shelfArtistName(it.artist)) != seedArtist
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { found.withoutNearDuplicates() }
+                        .map { ShelfItem.Track(it) }
+                }
+                com.whiplash.music.domain.model.ShelfSource.SEARCH -> when (spec.kind) {
+                    com.whiplash.music.domain.model.ShelfKind.ALBUMS ->
+                        youtubeSearchRepository.searchAlbums(spec.query)
+                            // "More from X" keeps only albums credited to exactly X.
+                            .filter { spec.artist == null || com.whiplash.music.domain.model.isSameArtist(it.uploaderName, spec.artist) }
+                            .map { ShelfItem.Collection(it) }
+                    com.whiplash.music.domain.model.ShelfKind.PLAYLISTS ->
+                        youtubeSearchRepository.searchPlaylists(spec.query).map { ShelfItem.Collection(it) }
+                    com.whiplash.music.domain.model.ShelfKind.SONGS ->
+                        youtubeSearchRepository.search(spec.query).let { found ->
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { found.withoutNearDuplicates() }
+                        }.map { ShelfItem.Track(it) }
+                }
             }
         }.rethrowCancellation().getOrDefault(emptyList())
             .distinctBy { it.key }
@@ -359,8 +414,77 @@ class HomeViewModel(
         }
     }
 
+    // --- Your mixes ---------------------------------------------------------
+
+    private val _mixes = MutableStateFlow<List<HomeMix>>(emptyList())
+    val mixes: StateFlow<List<HomeMix>> = _mixes
+    private var mixesJob: kotlinx.coroutines.Job? = null
+
+    /** Shows the saved mixes at once, then today's (built once a day, or now when [force]). */
+    fun loadMixes(force: Boolean = false) {
+        val source = feed?.mixes ?: return
+        if (mixesJob?.isActive == true && !force) return
+        mixesJob?.cancel()
+        mixesJob = viewModelScope.launch {
+            if (_mixes.value.isEmpty()) source.saved()?.second?.let { if (it.isNotEmpty()) _mixes.value = it }
+            val fresh = runCatching { source.load(force) }.rethrowCancellation().getOrNull()
+            if (!fresh.isNullOrEmpty()) _mixes.value = fresh
+        }
+    }
+
+    // --- Mood chips ---------------------------------------------------------
+
+    private val _selectedMood = MutableStateFlow<com.whiplash.music.domain.model.HomeMood?>(null)
+    val selectedMood: StateFlow<com.whiplash.music.domain.model.HomeMood?> = _selectedMood
+    private val _moodSongs = MutableStateFlow<List<PlayableItem.YoutubeTrack>>(emptyList())
+    val moodSongs: StateFlow<List<PlayableItem.YoutubeTrack>> = _moodSongs
+    private val _moodPlaylists = MutableStateFlow<List<com.whiplash.music.domain.model.YoutubePlaylistResult>>(emptyList())
+    val moodPlaylists: StateFlow<List<com.whiplash.music.domain.model.YoutubePlaylistResult>> = _moodPlaylists
+    private val _isLoadingMood = MutableStateFlow(false)
+    val isLoadingMood: StateFlow<Boolean> = _isLoadingMood
+    private var moodJob: kotlinx.coroutines.Job? = null
+
+    /** Picks a mood chip (Home then shows that mood), or clears it when it's already picked. */
+    fun selectMood(mood: com.whiplash.music.domain.model.HomeMood?) {
+        moodJob?.cancel()
+        val next = if (mood == _selectedMood.value) null else mood
+        _selectedMood.value = next
+        _moodSongs.value = emptyList()
+        _moodPlaylists.value = emptyList()
+        if (next == null) {
+            _isLoadingMood.value = false
+            return
+        }
+        _isLoadingMood.value = true
+        moodJob = viewModelScope.launch {
+            try {
+                val languages = settingsRepository.tasteLanguages.first()
+                coroutineScope {
+                    val songs = async {
+                        runCatching { youtubeSearchRepository.search(com.whiplash.music.domain.model.moodQuery(next.songQuery, languages)) }
+                            .rethrowCancellation().getOrDefault(emptyList())
+                    }
+                    val lists = async {
+                        runCatching { youtubeSearchRepository.searchPlaylists(com.whiplash.music.domain.model.moodQuery(next.playlistQuery, languages)) }
+                            .rethrowCancellation().getOrDefault(emptyList())
+                    }
+                    _moodSongs.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { songs.await().withoutNearDuplicates() }.take(MOOD_SONGS)
+                    _moodPlaylists.value = lists.await().take(MAX_SHELF_ITEMS)
+                }
+            } finally {
+                if (_selectedMood.value == next) _isLoadingMood.value = false
+            }
+        }
+    }
+
+    /** Speed dial identities of pinned songs, for the pin mark on Jump back in. */
+    val pinnedKeys: StateFlow<Set<Pair<String, com.whiplash.music.domain.model.MediaSource>>> = libraryRepository.observePinned()
+        .map { list -> list.map { it.speedDialIdentity() }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     init {
         loadQuickPicks()
+        loadMixes()
         // Opened offline (e.g. finishing onboarding without a connection), or a
         // refresh was due while offline: do it as soon as the phone is back
         // online, with no pull needed.
@@ -483,6 +607,8 @@ class HomeViewModel(
                 coroutineScope {
                     launch { refreshSpeedDial() }
                     launch { fetchQuickPicks(automatic = false) }
+                    loadMixes()
+                    _selectedMood.value?.let { mood -> _selectedMood.value = null; selectMood(mood) }
                     if (shelvesEnabled) launch {
                         shelvesJob?.cancelAndJoin()
                         _isLoadingShelves.value = false
@@ -759,6 +885,13 @@ class HomeViewModel(
         const val MAX_BLEND_ARTISTS = 5
         const val MAX_SHELF_ARTISTS = 6
         const val MAX_SHELF_ITEMS = 12
+        /** A shelf with fewer items than this after removing repeats isn't shown. */
+        const val MIN_SHELF_ITEMS = 3
+        const val MOOD_SONGS = 30
+        const val JUMP_BACK_IN_MAX = 24
+        /** "Forgotten favourites": not played for three weeks. */
+        const val FORGOTTEN_AFTER_MS = 21L * 24 * 3_600_000
+        private const val DAY_MS = 24 * 3_600_000L
     }
 }
 

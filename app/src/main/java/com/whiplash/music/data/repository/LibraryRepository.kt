@@ -107,6 +107,17 @@ class LibraryRepository(
      * so it's cleared with it — "clear my history" shouldn't leave a recap
      * of the same plays behind.
      */
+    /** Saved details of online songs by id, in [ids] order; ids with no saved details are dropped. */
+    suspend fun youtubeTracks(ids: List<String>): List<PlayableItem.YoutubeTrack> {
+        if (ids.isEmpty()) return emptyList()
+        val byId = ids.distinct().chunked(SQLITE_MAX_VARIABLES).flatMap { songDao.getByIds(it) }.associateBy { it.id }
+        return ids.mapNotNull { id ->
+            byId[id]?.let {
+                PlayableItem.YoutubeTrack(it.id, it.title, it.artist, it.album, it.artworkUrl, it.durationMs)
+            }
+        }
+    }
+
     suspend fun clearHistory() {
         historyDao.clear()
         replayTallyDao.clear()

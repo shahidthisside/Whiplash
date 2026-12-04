@@ -821,6 +821,10 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                                 onOpenHistory = { historyTab = AppTab.HOME },
                                                 onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
                                                 onOpenCollection = { homeCollectionUrl = it.url },
+                                                onOpenExplore = {
+                                                    searchDetailStack = emptyList()
+                                                    selectedTab = AppTab.SEARCH
+                                                },
                                                 listState = homeListState,
                                                 replayCard = replayTeaser
                                                     ?.takeIf { replayEnabled == true && !it.isEmpty }

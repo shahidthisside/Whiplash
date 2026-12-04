@@ -1122,7 +1122,7 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
                                 SettingToggleRow(
                                     title = "Home shelves",
                                     icon = Icons.Filled.ViewCarousel,
-                                    subtitle = "Show album and playlist shelves on Home, picked from the artists you play.",
+                                    subtitle = "Show shelves on Home picked from what you play: similar artists, forgotten favourites and more.",
                                     checked = homeShelvesEnabled,
                                     onCheckedChange = viewModel::setHomeShelvesEnabled,
                                 )
@@ -1165,104 +1165,6 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
                                         else -> "${picks.take(2).joinToString(", ")} and ${picks.size - 2} more"
                                     },
                                     onClick = { com.whiplash.music.ui.onboarding.OnboardingController.openTaste() },
-                                )
-                            }
-                        }
-
-                        if (shown(SettingEntry.SPEED_DIAL_PAGES)) {
-                            SettingItem(divider = rows.next()) {
-                                SettingToggleRow(
-                                    title = "Speed dial pages",
-                                    icon = Icons.Filled.ViewCarousel,
-                                    subtitle = if (speedDialPaging) {
-                                        "Swipe sideways through up to $speedDialPageCount pages of $speedDialGridCount songs."
-                                    } else {
-                                        "One page of $speedDialGridCount songs."
-                                    },
-                                    checked = speedDialPaging,
-                                    onCheckedChange = viewModel::setSpeedDialPaging,
-                                )
-                            }
-                        }
-
-                        if (shown(SettingEntry.SPEED_DIAL_GRID)) {
-                            SettingItem(divider = rows.next()) {
-                                Column {
-                                    SettingRow(
-                                        title = "Speed dial grid size",
-                                        icon = Icons.Filled.GridView,
-                                        subtitle = "Grid view shows $speedDialGridCount songs per page.",
-                                    )
-                                    Spacer(Modifier.height(GlassTokens.spaceMd))
-                                    CountSelector(
-                                        options = com.whiplash.music.data.repository.SPEED_DIAL_GRID_COUNTS,
-                                        selected = speedDialGridCount,
-                                        describe = { "$it Speed dial songs per page" },
-                                        onSelect = viewModel::setSpeedDialGridCount,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (speedDialPaging && shown(SettingEntry.SPEED_DIAL_PAGE_COUNT)) {
-                            SettingItem(divider = rows.next()) {
-                                Column {
-                                    SettingRow(
-                                        title = "Speed dial page count",
-                                        icon = Icons.Filled.GridView,
-                                        subtitle = "Up to ${speedDialPageCount * speedDialGridCount} songs across $speedDialPageCount pages.",
-                                    )
-                                    Spacer(Modifier.height(GlassTokens.spaceMd))
-                                    CountSelector(
-                                        options = com.whiplash.music.data.repository.SPEED_DIAL_PAGE_COUNTS,
-                                        selected = speedDialPageCount,
-                                        describe = { "$it Speed dial pages" },
-                                        onSelect = viewModel::setSpeedDialPageCount,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Only meaningful while Speed dial has pages.
-                        if (speedDialPaging && shown(SettingEntry.SPEED_DIAL_PEEK)) {
-                            SettingItem(divider = rows.next()) {
-                                SettingToggleRow(
-                                    title = "Speed dial: peek next page",
-                                    icon = Icons.Filled.ViewCarousel,
-                                    subtitle = "Show the edge of the next page so it's clear you can swipe.",
-                                    checked = speedDialPeek,
-                                    onCheckedChange = viewModel::setSpeedDialPeek,
-                                )
-                            }
-                        }
-
-                        if (shown(SettingEntry.QUICK_PICKS_GRID)) {
-                            SettingItem(divider = rows.next()) {
-                                Column {
-                                    SettingRow(
-                                        title = "Quick Picks grid size",
-                                        icon = Icons.Filled.GridView,
-                                        subtitle = if (quickPicksGridCount == 0) {
-                                            "Grid view shows every song at once."
-                                        } else {
-                                            "Grid view shows $quickPicksGridCount songs at a time; swipe sideways for more."
-                                        },
-                                    )
-                                    Spacer(Modifier.height(GlassTokens.spaceMd))
-                                    QuickPicksGridCountSelector(quickPicksGridCount, viewModel::setQuickPicksGridCount)
-                                }
-                            }
-                        }
-
-                        // "All" is one tall grid with no pages, so there's nothing to peek at.
-                        if (quickPicksGridCount != 0 && shown(SettingEntry.QUICK_PICKS_PEEK)) {
-                            SettingItem(divider = rows.next()) {
-                                SettingToggleRow(
-                                    title = "Quick Picks: peek next page",
-                                    icon = Icons.Filled.ViewCarousel,
-                                    subtitle = "Show the edge of the next page so it's clear you can swipe.",
-                                    checked = quickPicksPeek,
-                                    onCheckedChange = viewModel::setQuickPicksPeek,
                                 )
                             }
                         }

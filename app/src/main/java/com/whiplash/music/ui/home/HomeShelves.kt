@@ -147,7 +147,30 @@ internal fun ShelfHeroCard(
     }
 }
 
-/** One titled, horizontally scrolling shelf. */
+/** Home's shelf: a bold title with its reason line, "Play all" on song shelves, then the cards. */
+@Composable
+internal fun HomeShelfRow(
+    title: String,
+    subtitle: String?,
+    items: List<HomeViewModel.ShelfItem>,
+    onClick: (HomeViewModel.ShelfItem) -> Unit,
+    onLongClick: (HomeViewModel.ShelfItem) -> Unit,
+    onPlayAll: (() -> Unit)? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
+        HomeSectionTitle(title = title, subtitle = subtitle, actionLabel = onPlayAll?.let { "Play all" }, onAction = onPlayAll)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceMd),
+            contentPadding = PaddingValues(end = GlassTokens.spaceMd),
+        ) {
+            items(items, key = { it.key }) { item ->
+                ShelfCard(item = item, onClick = { onClick(item) }, onLongClick = { onLongClick(item) })
+            }
+        }
+    }
+}
+
+/** One titled, horizontally scrolling shelf (Explore). */
 @Composable
 internal fun HomeShelfRow(
     shelf: HomeViewModel.HomeShelf,

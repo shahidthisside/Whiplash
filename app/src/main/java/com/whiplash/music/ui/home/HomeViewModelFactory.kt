@@ -17,9 +17,10 @@ class HomeViewModelFactory(
     private val snapshot: com.whiplash.music.data.repository.QuickPicksSnapshot? = null,
     private val speedDialSnapshot: com.whiplash.music.data.repository.SpeedDialSnapshot? = null,
     private val network: () -> QuickPicksRefreshPolicy.Network = { QuickPicksRefreshPolicy.Network.UNMETERED },
+    private val feed: HomeFeedSources? = null,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         @Suppress("UNCHECKED_CAST")
-        return HomeViewModel(libraryRepository, youtubeSearchRepository, settingsRepository, onlineChanges, radioSource, snapshot, speedDialSnapshot, network) as T
+        return HomeViewModel(libraryRepository, youtubeSearchRepository, settingsRepository, onlineChanges, radioSource, snapshot, speedDialSnapshot, network, feed = feed) as T
     }
 }

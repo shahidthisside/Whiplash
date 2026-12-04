@@ -96,11 +96,13 @@ The full list is in the [changelog](CHANGELOG.md).
 - Settings › Reset recommendations forgets what the radio learned.
 
 ### Home
-- **Speed dial:** pinned and recently played songs, in pages, as a grid or list.
-- **Quick Picks:** built from the radios of songs you finish and YouTube Music's "You might also like", with Play all.
+- A greeting for the time of day and mood pills (Energize, Relax, Workout, Focus and more) that show that mood's songs and playlists.
+- **Jump back in:** your pinned and recent songs in two columns, eight to a page, swiping sideways for more.
+- **Quick picks:** built from the radios of songs you finish and YouTube Music's "You might also like", four to a column, with Play all.
   - Both appear instantly on launch from their last saved copy.
-  - Quick Picks refresh only when the list is a few hours old, on a new day, or when your listening has moved, and never change while you're using them.
-- Optional album and playlist shelves, and pull to refresh.
+  - Quick picks refresh only when the list is a few hours old, on a new day, or when your listening has moved, and never change while you're using them.
+- **Your mixes:** a Daily Mix for each of your top artists and a Discover mix, new every day.
+- Shelves with a reason: Because you listened to, More from, Forgotten favourites and Your favourites. Pull to refresh.
 
 ### Now Playing and lyrics
 - Colours from the album art with a drifting backdrop, and an optional full-bleed cover.
@@ -194,7 +196,7 @@ Settings are searchable and grouped into sections:
 | **Downloads** | Download quality, Wi-Fi-only downloads |
 | **Now Playing** | Seek bar style, artwork colours, full-bleed cover, Stats for nerds |
 | **Lyrics** | Lyric line in the player, swipe up for lyrics, blur, lyrics source |
-| **Appearance** | Theme, accent colour, Liquid Glass tint and lens, Speed dial and Quick Picks layout, Reduce animations |
+| **Appearance** | Theme, accent colour, Liquid Glass tint and lens, Home shelves, Reduce animations |
 | **Account & sync** | Google sign-in and Drive sync |
 | **Storage** | Cache songs, cached data, downloaded songs, Reset app |
 | **Backup & Restore** | Back up and restore by category |
@@ -244,7 +246,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 | Lyrics | LRCLIB, lyrics.ovh |
 | Sync | Google Drive (Google Play services sign-in) |
 | Performance | Baseline profile |
-| Tests | 434 unit tests (JUnit) |
+| Tests | 450 unit tests (JUnit) |
 
 **Minimum SDK:** 26 (Android 8.0) · **Target SDK:** 36
 

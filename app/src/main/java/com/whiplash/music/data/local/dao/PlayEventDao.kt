@@ -68,6 +68,25 @@ interface PlayEventDao {
     )
     suspend fun topCompleted(sinceMs: Long, limit: Int): List<TopTrack>
 
+    /**
+     * Home's "Forgotten favourites": online songs finished at least
+     * [minCompletes] times that haven't been played since [notSinceMs].
+     */
+    @Query(
+        """
+        SELECT trackId, title, artist, SUM(completed) AS completes, MAX(startedAtEpochMs) AS lastAt
+        FROM play_events WHERE source IN ('YOUTUBE', 'DOWNLOAD')
+        GROUP BY trackId
+        HAVING SUM(completed) >= :minCompletes AND MAX(startedAtEpochMs) < :notSinceMs AND SUM(skipped) <= SUM(completed)
+        ORDER BY completes DESC, lastAt DESC LIMIT :limit
+        """
+    )
+    suspend fun forgottenFavorites(notSinceMs: Long, minCompletes: Int, limit: Int): List<TopTrack>
+
+    /** Every artist the listener has played, for keeping them out of the Discover mix. */
+    @Query("SELECT DISTINCT artist FROM play_events")
+    suspend fun playedArtists(): List<String>
+
     @Query("SELECT * FROM play_events ORDER BY startedAtEpochMs DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<PlayEventEntity>
 

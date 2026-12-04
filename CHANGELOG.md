@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **A new Home, laid out like the big streaming apps.**
+  - A greeting for the time of day, and mood pills (Energize, Relax, Workout, Focus, Party, Romance, Sad, Commute). Tapping one shows that mood's songs and playlists, in your first picked language; tapping it again goes back.
+  - **Jump back in** replaces the Speed dial grid: recent and pinned songs in two columns, eight to a page, swiping sideways for more. Pinned songs carry a pin, the playing song is marked, and a song played again slides to the front. See all opens your listening history.
+  - **Quick picks** are a sideways list of four songs per column, up to 20, and never repeat a song from Jump back in. Each row has a ⋮ menu and a downloaded mark.
+  - **Your mixes:** a Daily Mix around each of your top three artists and a Discover mix of artists you haven't played. They are built once a day and kept, so they show at once.
+  - **Shelves with a reason:** "Because you listened to X" (other artists like them), "More from X" (only albums by exactly that artist), Forgotten favourites, Your favourites, and playlists from your music taste. Each artist gets one shelf, songs aren't repeated across shelves, and song shelves have Play all.
+  - Section titles have a reason line, a See all or Play all button, and a ⋮ menu (History and Clear Speed dial moved there). Long titles wrap instead of running under the buttons.
+  - Home ends with "Explore more music" instead of loading forever.
+- The Speed dial and Quick Picks page and grid settings were removed, since Home no longer uses pages.
+
+### Fixed
+- With button navigation (or gesture navigation), an empty band sat between the tab bar and the system buttons: the navigation bar's height was added twice.
+- "Albums by Chino" mixed Chino Pacas with Chino & Nacho: artists credited with "&" are kept whole and album shelves match the artist exactly.
+
 ## [1.2.0] - 2026-12-04
 
 ### Highlights
