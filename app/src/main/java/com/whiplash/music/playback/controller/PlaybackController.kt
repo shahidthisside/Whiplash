@@ -92,6 +92,8 @@ class PlaybackController(
 
     /** A song that asked for autoplay while a lookup was running (see [maybeExtendQueueWithRecommendations]). */
     private var extendRequestedDuring: PlayableItem.YoutubeTrack? = null
+    /** Whether the waiting request came from Start radio (see [startRadio]). */
+    private var extendRequestedForce = false
     private var autoplayExtendJob: Job? = null
     private var autoplayWaitingToRetry = false
 
@@ -796,8 +798,29 @@ class PlaybackController(
     /** Convenience for the common single-track case: replaces the queue with just [item]. */
     fun playNow(item: PlayableItem) = playQueue(listOf(item), 0)
 
+    /**
+     * Start radio: plays [track] and fills the queue with related songs,
+     * even with Autoplay off (the listener asked for a radio).
+     */
+    fun startRadio(track: PlayableItem.YoutubeTrack) {
+        playNow(track)
+        maybeExtendQueueWithRecommendations(track, force = true)
+    }
+
+    /**
+     * With nothing in the player, a song added to the queue would sit there
+     * unseen (no mini player, and the next Play replaces the queue): it
+     * plays instead. Returns true when it did.
+     */
+    private fun startIfNothingQueued(items: List<PlayableItem>): Boolean {
+        if (queue.isNotEmpty() && currentIndex in queue.indices) return false
+        playQueue(items, 0)
+        return true
+    }
+
     /** Appends [item] to the end of the queue without interrupting current playback (section 21: "add to queue"). */
     fun addToQueue(item: PlayableItem) {
+        if (startIfNothingQueued(listOf(item))) return
         autoplayIds.remove(item.id)
         queue.add(item)
         _state.update { it.copy(queue = queue.toList(), autoplayIds = autoplayIds.toSet()) }
@@ -806,6 +829,7 @@ class PlaybackController(
 
     /** Inserts [item] immediately after the currently playing track (section 21: "play next"). */
     fun playNext(item: PlayableItem) {
+        if (startIfNothingQueued(listOf(item))) return
         autoplayIds.remove(item.id)
         val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
         queue.add(insertAt, item)
@@ -819,6 +843,7 @@ class PlaybackController(
     /** Appends every item in [items], in order, with one toast for the batch. */
     fun addAllToQueue(items: List<PlayableItem>) {
         if (items.isEmpty()) return
+        if (startIfNothingQueued(items)) return
         items.forEach { autoplayIds.remove(it.id) }
         queue.addAll(items)
         _state.update { it.copy(queue = queue.toList(), autoplayIds = autoplayIds.toSet()) }
@@ -828,13 +853,16 @@ class PlaybackController(
     /** Inserts [items] right after the current track, keeping their order, with one toast. */
     fun playAllNext(items: List<PlayableItem>) {
         if (items.isEmpty()) return
+        if (startIfNothingQueued(items)) return
         items.forEach { autoplayIds.remove(it.id) }
         val start = (currentIndex + 1).coerceIn(0, queue.size)
         items.forEachIndexed { i, item ->
             queue.add(start + i, item)
             shiftPreparedIndicesAfterInsert(start + i)
-            if (_state.value.shuffleEnabled) shuffleForward.addLast(item)
         }
+        // Shuffle takes the last one pushed first, so push them back to front
+        // to play them in the order shown.
+        if (_state.value.shuffleEnabled) items.asReversed().forEach { shuffleForward.addLast(it) }
         _state.update { it.copy(queue = queue.toList(), autoplayIds = autoplayIds.toSet()) }
         ToastController.show(if (items.size == 1) "Playing next" else "${items.size} songs playing next")
     }
@@ -1120,7 +1148,7 @@ class PlaybackController(
                     scope.launch { libraryRepository.cacheSong(item) }
                     startMediaItem(displayItem, resolvedStreamUrl = cached.streamUrl, streamBitrateBps = cached.bitrateBps)
                     maybeExtendQueueWithRecommendations(item)
-                } else if (audioCacheManager.isFullyCached(mediaId)) {
+                } else if (audioCacheManager.isFullyCachedIfOpen(mediaId)) {
                     // The track's audio is already fully present in the on-disk
                     // cache from a previous play (same stable cache key as
                     // PlayableItemMediaItemMapper.mediaIdOf) — skip the network
@@ -1281,7 +1309,7 @@ class PlaybackController(
      */
     private fun prefetchNeighborStreamsAndArtwork(fromIndex: Int) {
         prefetchJob?.cancel()
-        val nextItem = nextIndex()?.let { queue.getOrNull(it) } as? PlayableItem.YoutubeTrack
+        val nextItem = nextIndex(honorRepeatOne = false)?.let { queue.getOrNull(it) } as? PlayableItem.YoutubeTrack
         val prevItem = previousIndex()?.let { queue.getOrNull(it) } as? PlayableItem.YoutubeTrack
 
         if (nextItem != null && prefetched?.forItemId != nextItem.id) {
@@ -1394,9 +1422,9 @@ class PlaybackController(
      * tried again after [AUTOPLAY_RETRY_DELAYS_MS], as long as the end of
      * the queue hasn't changed meanwhile.
      */
-    private fun maybeExtendQueueWithRecommendations(justStarted: PlayableItem.YoutubeTrack) {
+    private fun maybeExtendQueueWithRecommendations(justStarted: PlayableItem.YoutubeTrack, force: Boolean = false) {
         scope.launch {
-            if (!settingsRepository.autoplayEnabled.first()) return@launch
+            if (!force && !settingsRepository.autoplayEnabled.first()) return@launch
             val indexOfItem = queue.indexOfFirst { it.id == justStarted.id && it.source == justStarted.source }
             if (!PlaybackRules.shouldExtend(indexOfItem, queue.size, AUTOPLAY_LEAD_SONGS)) return@launch
             if (extendingQueue) {
@@ -1404,6 +1432,7 @@ class PlaybackController(
                 // lookup only waiting to retry is dropped for the newer
                 // request, so a new queue never waits on an old one.
                 extendRequestedDuring = justStarted
+                extendRequestedForce = force
                 if (autoplayWaitingToRetry) autoplayExtendJob?.cancel()
                 return@launch
             }
@@ -1419,7 +1448,7 @@ class PlaybackController(
                         } finally {
                             autoplayWaitingToRetry = false
                         }
-                        if (!settingsRepository.autoplayEnabled.first()) return@launch
+                        if (!force && !settingsRepository.autoplayEnabled.first()) return@launch
                     }
                     when (extendQueueOnce(justStarted)) {
                         ExtendResult.DONE, ExtendResult.STALE -> return@launch
@@ -1431,7 +1460,7 @@ class PlaybackController(
                 autoplayExtendJob = null
                 extendRequestedDuring?.let { waiting ->
                     extendRequestedDuring = null
-                    maybeExtendQueueWithRecommendations(waiting)
+                    maybeExtendQueueWithRecommendations(waiting, extendRequestedForce)
                 }
             }
         }
@@ -1993,6 +2022,17 @@ class PlaybackController(
     private val controllerReady = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /**
+     * Waits until the saved queue has been read and the player is connected,
+     * at most [timeoutMs]. False if that didn't happen in time. Used by the
+     * home screen widget and app shortcuts, which can start the app cold.
+     */
+    suspend fun awaitReady(timeoutMs: Long = RESUME_WAIT_MS): Boolean =
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            restoreFinished.await()
+            controllerReady.await()
+        } != null
+
+    /**
      * The song a Play should resume when the player is empty, typically the
      * first press after Android stopped the app: a headset, Bluetooth or the
      * system media controls start the service again with nothing loaded.
@@ -2097,8 +2137,10 @@ class PlaybackController(
     }
 
     /** Advances to the next queue item, honoring shuffle/repeat (section 21). */
-    fun seekToNext() {
-        val next = nextIndex() ?: return
+    fun seekToNext() = advance(honorRepeatOne = false)
+
+    private fun advance(honorRepeatOne: Boolean) {
+        val next = nextIndex(honorRepeatOne) ?: return
         if (pendingEndReason == null) pendingEndReason = END_SKIPPED
         if (_state.value.shuffleEnabled && next != currentIndex) {
             queue.getOrNull(currentIndex)?.let { pushShuffleHistory(it) }
@@ -2149,11 +2191,15 @@ class PlaybackController(
         return c.currentPosition > RESTART_THRESHOLD_MS
     }
 
-    private fun nextIndex(): Int? {
+    /**
+     * The item after the current one. Repeat One only replays a song that
+     * ends by itself ([honorRepeatOne]); Next pressed by the user moves on.
+     */
+    private fun nextIndex(honorRepeatOne: Boolean = true): Int? {
         if (queue.isEmpty()) return null
         val state = _state.value
         return when {
-            state.repeatMode == RepeatMode.ONE -> currentIndex
+            honorRepeatOne && state.repeatMode == RepeatMode.ONE -> currentIndex
             state.shuffleEnabled -> shuffleNextIndex(repeatAll = state.repeatMode == RepeatMode.ALL)
             currentIndex + 1 <= queue.lastIndex -> currentIndex + 1
             state.repeatMode == RepeatMode.ALL -> 0
@@ -2179,7 +2225,7 @@ class PlaybackController(
      * screen/Bluetooth/OEM surfaces), since the underlying ExoPlayer's own
      * single-item timeline can never express this (see that class's doc).
      */
-    fun hasNext(): Boolean = nextIndex() != null
+    fun hasNext(): Boolean = nextIndex(honorRepeatOne = false) != null
 
     /**
      * The live ExoPlayer's audio session id (adapted from BitChord's system
@@ -2421,7 +2467,7 @@ class PlaybackController(
         c.volume = 1f
         fadeOutLoweredVolume = false
         val timer = _state.value.sleepTimer
-        val atLastQueueItem = nextIndex() == null
+        val atLastQueueItem = nextIndex(honorRepeatOne = false) == null
         when {
             timer is SleepTimerMode.EndOfSong -> {
                 setSleepTimer(null)
@@ -2431,7 +2477,7 @@ class PlaybackController(
                 setSleepTimer(null)
                 c.pause()
             }
-            else -> seekToNext()
+            else -> advance(honorRepeatOne = true)
         }
     }
 

@@ -562,7 +562,7 @@ fun PlayableItemsList(
                         // tracks once this becomes the last queue item) is
                         // what actually builds the radio-style queue, so no
                         // separate mechanism is needed here.
-                        app.playbackController.playNow(sheetItem)
+                        app.playbackController.startRadio(sheetItem)
                         actionsSheetItem = null
                     }
                 } else null,
@@ -951,5 +951,6 @@ fun shareYoutubeTrack(context: android.content.Context, track: PlayableItem) {
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} — $url")
     }
-    context.startActivity(android.content.Intent.createChooser(sendIntent, "Share song"))
+    runCatching { context.startActivity(android.content.Intent.createChooser(sendIntent, "Share song")) }
+        .onFailure { com.whiplash.music.ui.common.ToastController.show("Couldn't share") }
 }

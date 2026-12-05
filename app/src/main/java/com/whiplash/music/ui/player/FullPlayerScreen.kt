@@ -339,8 +339,12 @@ fun FullPlayerScreen(
             GlassIconButton(
                 contentDescription = "Lyrics",
                 onClick = {
-                    isLyricsSheetOpen = true
-                    onLyricsSheetOpened()
+                    // With nothing playing there are no lyrics to open (and the
+                    // flag would pop them open when the next song starts).
+                    if (item != null) {
+                        isLyricsSheetOpen = true
+                        onLyricsSheetOpened()
+                    }
                 },
             ) {
                 Icon(Icons.Filled.Lyrics, contentDescription = null, tint = WhiplashColors.textPrimary)
@@ -695,6 +699,8 @@ fun FullPlayerScreen(
                 .padding(horizontal = GlassTokens.spaceLg, vertical = GlassTokens.spaceMd),
         )
     }
+    // The queue ended under open lyrics: close them, so they don't reopen by themselves.
+    LaunchedEffect(item == null) { if (item == null) isLyricsSheetOpen = false }
     // Full-screen lyrics over the player, sliding up from the bottom.
     if ((isLyricsSheetOpen || lyricsOnScreen) && item != null) {
         val shown = item

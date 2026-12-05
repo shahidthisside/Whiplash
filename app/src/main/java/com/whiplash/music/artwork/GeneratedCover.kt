@@ -149,6 +149,8 @@ object GeneratedCover {
 
     /** Paints [style] filling a [w]×[h] area of [c] from its origin. A handful of gradient fills, well under a millisecond. */
     fun drawInto(c: Canvas, style: CoverStyle, w: Float, h: Float) {
+        // Nothing to draw at zero size (mid-animation), and a 0 radius gradient throws.
+        if (w <= 0f || h <= 0f) return
         // Laid out on the square of the longer side, centred, so it isn't stretched.
         val s = maxOf(w, h)
         c.save()

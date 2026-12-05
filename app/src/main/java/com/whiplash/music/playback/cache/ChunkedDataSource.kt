@@ -45,6 +45,8 @@ class ChunkedDataSource(
     private var bytesRemainingInResource = 0L
     private var bytesRemainingInChunk = 0L
     private var nextChunkPosition = 0L
+    /** Where the open sub-request started, to tell a short chunk from an empty one. */
+    private var chunkStartPosition = 0L
 
     /**
      * The real total length of the resource, learned from the first
@@ -107,6 +109,7 @@ class ChunkedDataSource(
             .setPosition(nextChunkPosition)
             .setLength(thisChunkLength)
             .build()
+        chunkStartPosition = nextChunkPosition
         val opened = upstream.open(chunkSpec)
         // `opened` is this SUB-REQUEST's own resolved length (bounded to
         // thisChunkLength per DataSource.open()'s contract for a request
@@ -187,7 +190,16 @@ class ChunkedDataSource(
             // chunk as exhausted rather than looping on a request that
             // will keep returning nothing.
             bytesRemainingInChunk = 0L
-            return if (bytesRemainingInResource == 0L) C.RESULT_END_OF_INPUT else read
+            // Unknown length, or nothing left: a genuine end.
+            if (bytesRemainingInResource == 0L || bytesRemainingInResource == C.LENGTH_UNSET.toLong()) return read
+            // The server cut the connection with part of the song still to
+            // come. Ending here would skip the rest of the song as if it had
+            // finished, so ask for the rest; a request that gives nothing at
+            // all is an error, which the player's load retry handles.
+            if (nextChunkPosition == chunkStartPosition) {
+                throw java.io.IOException("Stream ended early at byte $nextChunkPosition")
+            }
+            return read(buffer, offset, length)
         }
         bytesRemainingInChunk -= read
         if (bytesRemainingInResource != C.LENGTH_UNSET.toLong()) {

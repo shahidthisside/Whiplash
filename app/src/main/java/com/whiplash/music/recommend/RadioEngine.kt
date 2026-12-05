@@ -134,12 +134,14 @@ class RadioEngine(
     private fun save(force: Boolean = false) {
         val s = store ?: return
         val l = learned ?: return
+        // History was cleared since this was learned: writing it would bring it back.
+        if (l.generation != s.generation) return
         if (!force && ++pendingSaves < SAVE_EVERY) return
         pendingSaves = 0
         s.save(
             org.json.JSONObject()
                 .put("coListen", l.coListen.toJson())
-                .put("bandit", bandit.toJson())
+                .put("bandit", l.bandit.toJson())
                 .put("ranker", l.ranker.toJson())
                 .toString(),
         )
@@ -153,8 +155,15 @@ class RadioEngine(
         learned() // notices a history clear first
         val now = clock()
         historyLoadedAt?.let { if (now - it < HISTORY_REFRESH_MS) return }
+        // A failed read leaves what was learned as it is, and is tried again next time.
+        val plays = try {
+            feedback.history()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
         historyLoadedAt = now
-        val plays = runCatching { feedback.history() }.getOrDefault(emptyList())
         learned().coListen.rebuildHistory(plays)
         energyByTime = EnergyByTime.from(plays)
         if (plays.isNotEmpty()) log("metrics: ${RadioMetrics.from(plays)} ranker n=${learned().ranker.examples}")

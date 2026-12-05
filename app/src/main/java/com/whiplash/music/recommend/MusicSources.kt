@@ -24,7 +24,7 @@ class MusicSources(
     suspend fun radioPage(seedId: String, cursor: Any?): RadioPage {
         val inner = innerRadio
         if (inner != null && (cursor == null || cursor is InnerTubeCursor)) {
-            val page = runCatching { inner(seedId, cursor as InnerTubeCursor?) }
+            val page = com.whiplash.music.domain.util.runCatchingCancellable { inner(seedId, cursor as InnerTubeCursor?) }
                 .onFailure { Log.w(TAG, "InnerTube radio failed, using NewPipe: $it") }
                 .getOrNull()
             if (page != null && page.items.isNotEmpty()) {
@@ -41,7 +41,7 @@ class MusicSources(
     suspend fun related(id: String): List<PlayableItem.YoutubeTrack> {
         val inner = innerRelated
         if (inner != null) {
-            val songs = runCatching { inner(id).songs }
+            val songs = com.whiplash.music.domain.util.runCatchingCancellable { inner(id).songs }
                 .onFailure { Log.w(TAG, "InnerTube related failed, using NewPipe: $it") }
                 .getOrNull().orEmpty()
             if (songs.isNotEmpty()) {

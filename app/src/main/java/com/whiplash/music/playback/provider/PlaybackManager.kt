@@ -92,9 +92,13 @@ class PlaybackManager(
         }
 
         val attempts = mutableListOf<ProviderAttempt>()
+        val skip = providersToSkip(candidates)
+        // A refusal (unavailable, sign-in) from one source: the other may still
+        // play it, so it's asked too. If none can, the refusal is what's reported.
+        var refusal: ProviderFailure? = null
 
         for (provider in candidates) {
-            if (isProactivelySkippable(provider)) {
+            if (provider in skip) {
                 attempts += ProviderAttempt(provider.id, skipped = true, failure = null)
                 Log.i(TAG, "Skipping ${provider.id} (in cooldown), trying next provider")
                 continue
@@ -117,8 +121,9 @@ class PlaybackManager(
             } catch (failure: ProviderFailure) {
                 attempts += ProviderAttempt(provider.id, skipped = false, failure = failure)
                 if (!failure.isFailoverEligible) {
-                    Log.w(TAG, "${provider.id} failed with non-eligible failure, stopping: ${failure.message}")
-                    return FallbackResult.Failure(failure, attempts)
+                    Log.w(TAG, "${provider.id} refused ${item.id}, asking the next source: ${failure.message}")
+                    if (refusal == null) refusal = failure
+                    continue
                 }
                 Log.w(TAG, "${provider.id} failed (failover-eligible), trying next provider: ${failure.message}")
             }
@@ -127,7 +132,10 @@ class PlaybackManager(
         // Every candidate either was skipped or failed with an
         // eligible-for-failover error; report the last real failure seen
         // (or a generic one if every candidate was skipped).
-        val lastFailure = attempts.lastOrNull { it.failure != null }?.failure
+        // A dropped connection wins: the song may well play once it's back,
+        // and the player retries network failures.
+        val lastFailure = attempts.lastOrNull { it.failure is ProviderFailure.NetworkFailure }?.failure
+            ?: refusal ?: attempts.lastOrNull { it.failure != null }?.failure
             ?: ProviderFailure.UnknownPlaybackFailure("All providers unavailable for ${item.id}")
         return FallbackResult.Failure(lastFailure, attempts)
     }
@@ -148,9 +156,13 @@ class PlaybackManager(
         }
 
         val attempts = mutableListOf<ProviderAttempt>()
+        val skip = providersToSkip(candidates)
+        // A refusal (unavailable, sign-in) from one source: the other may still
+        // play it, so it's asked too. If none can, the refusal is what's reported.
+        var refusal: ProviderFailure? = null
 
         for (provider in candidates) {
-            if (isProactivelySkippable(provider)) {
+            if (provider in skip) {
                 attempts += ProviderAttempt(provider.id, skipped = true, failure = null)
                 continue
             }
@@ -162,14 +174,28 @@ class PlaybackManager(
             } catch (failure: ProviderFailure) {
                 attempts += ProviderAttempt(provider.id, skipped = false, failure = failure)
                 if (!failure.isFailoverEligible) {
-                    return FallbackResult.Failure(failure, attempts)
+                    if (refusal == null) refusal = failure
+                    continue
                 }
             }
         }
 
-        val lastFailure = attempts.lastOrNull { it.failure != null }?.failure
+        // A dropped connection wins: the song may well play once it's back,
+        // and the player retries network failures.
+        val lastFailure = attempts.lastOrNull { it.failure is ProviderFailure.NetworkFailure }?.failure
+            ?: refusal ?: attempts.lastOrNull { it.failure != null }?.failure
             ?: ProviderFailure.UnknownPlaybackFailure("All providers unavailable for ${item.id}")
         return FallbackResult.Failure(lastFailure, attempts)
+    }
+
+    /**
+     * Sources in cooldown, skipped while another can be asked. When every
+     * source is in cooldown (always so with a single Stream source), they're
+     * all tried anyway: refusing without asking would make a tap do nothing.
+     */
+    private suspend fun providersToSkip(candidates: List<PlaybackProvider>): Set<PlaybackProvider> {
+        val cooling = candidates.filter { isProactivelySkippable(it) }.toSet()
+        return if (cooling.size == candidates.size) emptySet() else cooling
     }
 
     private suspend fun isProactivelySkippable(provider: PlaybackProvider): Boolean {

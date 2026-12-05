@@ -66,8 +66,12 @@ class YoutubeDetailProvider(
                 tracks = tracks,
             )
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 
@@ -171,8 +175,12 @@ class YoutubeDetailProvider(
                 albums = albums,
             )
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 

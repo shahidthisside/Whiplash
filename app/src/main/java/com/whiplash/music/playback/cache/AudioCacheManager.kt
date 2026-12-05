@@ -131,6 +131,13 @@ class AudioCacheManager(context: Context) {
         contentLength > 0 && cache.isCached(cacheKey, 0, contentLength)
     }.getOrDefault(false)
 
+    /**
+     * [isFullyCached] for the main thread: answers only once the cache is
+     * open (it's opened in the background at launch), since opening it reads
+     * its index from disk. Before that a song just takes the network path.
+     */
+    fun isFullyCachedIfOpen(cacheKey: String): Boolean = cache != null && isFullyCached(cacheKey)
+
     /** Drops every cached byte of one song (5.2: its stream format changed). */
     fun removeResource(cacheKey: String) {
         runCatching { getOrCreateCache().removeResource(cacheKey) }
@@ -145,7 +152,15 @@ class AudioCacheManager(context: Context) {
      */
     fun clearCache() {
         synchronized(this) {
-            cache?.release()
+            // While the cache is open a song may be reading from it, and a
+            // released cache makes that read fail mid-song. Emptying it in
+            // place keeps the same instance working; a song already open
+            // keeps its open file and fetches the rest from the network.
+            cache?.let { live ->
+                val emptied = runCatching { live.keys.toList().forEach { key -> live.removeResource(key) } }.isSuccess
+                if (emptied) return
+                live.release()
+            }
             cache = null
             // Delete inside the same lock that guards creation/release:
             // SimpleCache allows only one live instance per directory and
