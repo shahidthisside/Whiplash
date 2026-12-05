@@ -23,7 +23,7 @@ Designed and built from scratch by **Shahid Ansari** with Kotlin, Jetpack Compos
 
 ## Contents
 
-- [What's new in 1.2.0](#whats-new-in-120)
+- [What's new in 1.3.0](#whats-new-in-130)
 - [Screenshots](#screenshots)
 - [Features](#features)
 - [Stream sources](#stream-sources)
@@ -45,14 +45,15 @@ Only APKs from these two places are official. They are signed with the author's 
 
 ---
 
-## What's new in 1.2.0
+## What's new in 1.3.0
 
-- **Import from Spotify:** paste or share a public Spotify playlist or album link. No Spotify account is needed. Songs without an exact match are listed with close suggestions you can add.
-- **Share and reorder playlists:** share a playlist as a YouTube link or a song list, and drag songs to change the order.
-- **Open links in Whiplash:** share a YouTube, YouTube Music or Spotify link to Whiplash to play the song, open the album, playlist or artist, or import a Spotify playlist.
-- **Better lyrics:** more songs find their lyrics, Search lyrics lets you pick the right ones, and downloaded songs keep their lyrics offline.
-- **Covers for songs without art**, and covers that stay on Home after a break.
-- **Faster and lighter on data**, with many fixes to songs on your phone, playback, downloads, backup and sync.
+- **A new Home:** a greeting, mood pills, Jump back in, Quick picks in columns, daily mixes for your top artists, and shelves like "Because you listened to".
+- **Explore from YouTube Music's own pages:** Trending, new releases, charts, top artists, and moods and genres.
+- **Cover pages edge to edge:** album, artist, playlist and Library pages open with the cover across the top.
+- **A home screen widget and app shortcuts** for Resume, Shuffle downloads and Search.
+- **Share lyrics as a card**, with up to five lines and a colour from the cover.
+- **Richer search:** suggestions with covers, recent searches you can edit, and long-press menus on Home and Explore.
+- **Many fixes** to playback, backup, sync, downloads, imports and search.
 
 The full list is in the [changelog](CHANGELOG.md).
 

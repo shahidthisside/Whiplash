@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-05
+
+### Highlights
+- **A new Home:** a greeting, mood pills, Jump back in, Quick picks in columns, daily mixes, and shelves that say why they're there.
+- **Explore from YouTube Music's own pages:** Trending, new releases, charts, top artists, moods and genres.
+- **Cover pages edge to edge** for albums, artists, playlists and your Library.
+- **A home screen widget, app shortcuts, and lyrics you can share as a card.**
+- **Richer search:** suggestions with covers, recent searches you can edit, and long-press menus on Home and Explore.
+- **Many fixes** to playback, backup, sync, downloads, imports and search, found in a full audit.
+
 ### Added
 - **Share lyrics as a card**, like Spotify: long-press a lyric line, or use ⋯ › Share lyrics. Pick up to five lines and a colour from the song's cover, and share the picture with the cover, title and artist.
 - **Search suggestions show songs, artists and playlists with their covers** under the typed suggestions. Tap a song to play it, or long-press it for its menu.
@@ -32,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - The Refresh button is gone: pull down to refresh.
   - Explore opens at once from its last saved copy and reloads when it's a few hours old. If YouTube Music's pages can't be read, it falls back to searches and the built-in genres.
 - Library's Downloads, Songs, Albums and Artists cards have brighter colours.
+- Home's mood pills match the Play all button, with each mood's icon in its own colour. In the Liquid Glass theme they're glass, like the tab bar.
 - **Album, artist and playlist pages open with the cover edge to edge**, from the top of the screen and fading into the page, like YouTube Music and Spotify. The title sits on the faded part. Back and Share stay readable in white over the cover; once it scrolls away the bar turns solid with the name. The fade uses each theme's own background colour.
 - **Recent searches appear when you tap the search box**, as in YouTube Music, with Clear all and a remove button on each one. Back closes them. The Explore title and the History button above Explore are gone.
 - Library's album and artist pages, All songs, Downloads and Liked songs open with the same edge-to-edge cover. All songs, Downloads and Liked songs use the first song's cover; the picture button at the top right lets you pick another song's cover or a photo from the gallery.
