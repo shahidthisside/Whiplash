@@ -40,7 +40,9 @@ class LocalLibraryRepository(
         localSongDao.observeByArtist(artistId).map { it.map(LocalSongEntity::toDomain) }
 
     fun search(query: String): Flow<List<PlayableItem.LocalTrack>> =
-        localSongDao.search(query).map { it.map(LocalSongEntity::toDomain) }
+        // "%" and "_" are wildcards in LIKE; searched for, they mean themselves.
+        localSongDao.search(query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"))
+            .map { it.map(LocalSongEntity::toDomain) }
 
     /**
      * A cover for each album, by album id: its first song's artwork. Keyed

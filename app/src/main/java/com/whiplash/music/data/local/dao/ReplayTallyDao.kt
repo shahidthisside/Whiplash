@@ -42,6 +42,28 @@ interface ReplayTallyDao {
         atEpochMs: Long,
     )
 
+    @Query(
+        """
+        UPDATE replay_tally
+        SET plays = MAX(plays, :plays), listenedMs = MAX(listenedMs, :listenedMs),
+            lastPlayedAtEpochMs = MAX(lastPlayedAtEpochMs, :lastPlayedAtEpochMs)
+        WHERE monthKey = :monthKey AND trackId = :trackId
+        """
+    )
+    suspend fun raiseTo(monthKey: String, trackId: String, plays: Int, listenedMs: Long, lastPlayedAtEpochMs: Long)
+
+    /**
+     * Restores rows without lowering counts made since the backup: each
+     * total keeps the larger of the two, so restoring twice never doubles.
+     */
+    @Transaction
+    suspend fun mergeAll(rows: List<ReplayTallyEntity>) {
+        rows.forEach { row ->
+            insertIgnore(row)
+            raiseTo(row.monthKey, row.trackId, row.plays, row.listenedMs, row.lastPlayedAtEpochMs)
+        }
+    }
+
     @Query("UPDATE replay_tally SET listenedMs = listenedMs + :ms WHERE monthKey = :monthKey AND trackId = :trackId")
     suspend fun addListened(monthKey: String, trackId: String, ms: Long)
 

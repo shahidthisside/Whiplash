@@ -87,6 +87,11 @@ class LocalSyncStore(
 
         val settingsJson = backupManager.settingsJson()
         settingsJson.remove(LYRIC_OFFSETS_KEY)
+        // Library page covers can be pictures from this phone's gallery, and
+        // onboarding is per phone: both stay out of sync (backups keep them).
+        settingsJson.keys().asSequence().toList()
+            .filter { it.startsWith("libraryCover_") || it == "onboardingDone" }
+            .forEach { settingsJson.remove(it) }
         val settings = settingsJson.keys().asSequence().associateWith { settingsJson.optString(it) }
 
         val partial = SyncSnapshot(

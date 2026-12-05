@@ -29,10 +29,10 @@ object PlaylistCoverStore {
     private const val DIR = "playlist_covers"
 
     /** Returns a file:// URI for the saved copy, or null if the picture couldn't be read. */
-    suspend fun import(context: Context, playlistId: Long, source: Uri): String? = withContext(Dispatchers.IO) {
+    suspend fun import(context: Context, playlistId: Long, source: Uri, folder: String = DIR): String? = withContext(Dispatchers.IO) {
         runCatching {
             val bitmap = decode(context, source) ?: return@runCatching null
-            val dir = File(context.filesDir, DIR).apply { mkdirs() }
+            val dir = File(context.filesDir, folder).apply { mkdirs() }
             val file = File(dir, "${playlistId}_${System.currentTimeMillis()}.jpg")
             file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out) }
             bitmap.recycle()

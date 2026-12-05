@@ -212,6 +212,8 @@ class CloudSyncManager(
             val email = _state.value.account?.email?.takeIf { _state.value.needsSignIn }
             complete(auth.authorize(email))
         } catch (e: CancellationException) {
+            // Left the screen mid sign-in: the button mustn't stay on "Signing in…".
+            _state.update { it.copy(signingIn = false) }
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "beginSignIn failed", e)
@@ -223,6 +225,7 @@ class CloudSyncManager(
     suspend fun finishSignIn(data: Intent?): SignInStep = try {
         complete(auth.resultFromIntent(data))
     } catch (e: CancellationException) {
+        _state.update { it.copy(signingIn = false) }
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "finishSignIn failed", e)
@@ -383,6 +386,7 @@ class CloudSyncManager(
             val remoteFile = knownId?.let { drive.meta(token, it) } ?: drive.find(token)
 
             var base = if (forceFirstSync) null else readBase(email)
+            var remoteDamaged = false
             val remote: SyncSnapshot = when {
                 remoteFile == null -> {
                     // No cloud copy (first sync, or it was deleted from another
@@ -394,10 +398,31 @@ class CloudSyncManager(
                 // Unchanged since our last sync, so the base is an exact copy of
                 // it; not when categories are off, since the base leaves them empty.
                 base != null && remoteFile.id == knownId && remoteFile.version == knownVersion && effectiveExcluded().isEmpty() -> base
-                else -> SyncCodec.decode(drive.download(token, remoteFile.id))
+                else -> {
+                    val bytes = drive.download(token, remoteFile.id)
+                    try {
+                        SyncCodec.decode(bytes)
+                    } catch (e: SyncCodec.UnsupportedVersion) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The Drive copy is damaged (it downloaded, but can't be
+                        // read). Failing here would fail every sync from now on;
+                        // the last copy this phone synced is the closest thing
+                        // to what it held, so merge with that and replace it.
+                        Log.w(TAG, "Cloud copy unreadable, rebuilding it from the last sync", e)
+                        remoteDamaged = true
+                        // As if Drive were unchanged since then: this phone's own
+                        // changes (deletions too) apply, nothing else is lost.
+                        base ?: SyncSnapshot()
+                    }
+                }
             }
 
             val local = localStore.read()
+            // An empty library next to a full last sync almost always means the
+            // data was wiped here (reset database, old restore), not that the
+            // user deleted everything: merge as a first sync so nothing is lost.
+            if (base != null && local.snapshot.isEmptyLibrary() && !base.isEmptyLibrary()) base = null
             val plan = SyncMerge.plan(SyncMerge.merge(base, local.snapshot, remote), local.snapshot, remote, effectiveExcluded())
             val toApply = plan.toApply
             val merged = plan.toUpload
@@ -408,7 +433,7 @@ class CloudSyncManager(
                 ignoreChangesUntil = System.currentTimeMillis() + IGNORE_OWN_CHANGES_MS
             }
 
-            val saved: DriveAppDataClient.RemoteFile = if (remoteFile == null || !merged.sameContentAs(remote)) {
+            val saved: DriveAppDataClient.RemoteFile = if (remoteFile == null || remoteDamaged || !merged.sameContentAs(remote)) {
                 // Another device may have uploaded while we merged: start over
                 // with its version rather than overwrite it.
                 if (remoteFile != null) {
@@ -573,6 +598,16 @@ class CloudSyncManager(
     }
 
     companion object {
+        /**
+         * Forgets the last synced copy, so the next sync merges both sides
+         * instead of reading songs missing after a full restore as deleted
+         * here (which would then delete them from Drive and other phones).
+         */
+        fun forgetMergeBase(context: Context) {
+            File(context.filesDir, "cloud_sync/base.json.gz").delete()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_BASE_OWNER).commit()
+        }
+
         private const val TAG = "CloudSync"
         private const val RESET_DRIVE_TIMEOUT_MS = 20_000L
         private const val RESET_REVOKE_TIMEOUT_MS = 3_000L
@@ -603,3 +638,6 @@ class CloudSyncManager(
         private val WATCHED_TABLES = arrayOf("favorites", "pinned_speed_dial", "playlists", "playlist_tracks", "history")
     }
 }
+
+private fun SyncSnapshot.isEmptyLibrary(): Boolean =
+    favorites.isEmpty() && pinned.isEmpty() && history.isEmpty() && playlists.isEmpty()

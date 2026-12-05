@@ -336,6 +336,21 @@ class LibraryRepository(
         )
     }
 
+    /**
+     * Creates a playlist holding [items]. If adding the songs fails, the new
+     * playlist is deleted again so an import never leaves an empty one behind.
+     */
+    suspend fun createPlaylistWith(name: String, items: List<PlayableItem>): Long {
+        val id = createPlaylist(name)
+        try {
+            addAllToPlaylist(id, items)
+        } catch (e: Exception) {
+            runCatching { deletePlaylist(id) }
+            throw e
+        }
+        return id
+    }
+
     suspend fun renamePlaylist(id: Long, name: String, description: String?) {
         playlistDao.rename(id, name, description, System.currentTimeMillis())
     }

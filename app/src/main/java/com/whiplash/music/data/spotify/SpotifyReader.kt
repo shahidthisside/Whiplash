@@ -70,7 +70,9 @@ class SpotifyReader(private val http: SpotifyHttp) {
         val name = embed.name.ifBlank { if (embed.kind == SpotifyLink.Kind.ALBUM) "Spotify album" else "Spotify playlist" }
 
         if (embed.kind != SpotifyLink.Kind.PLAYLIST || embed.rawCount < SpotifyPages.EMBED_LIMIT || embed.token == null) {
-            return SpotifyCollection(name, embed.kind, embed.tracks, embed.tracks.size)
+            // A full first page with no way to read further: say the import is partial.
+            val cut = embed.kind == SpotifyLink.Kind.PLAYLIST && embed.rawCount >= SpotifyPages.EMBED_LIMIT
+            return SpotifyCollection(name, embed.kind, embed.tracks, embed.tracks.size, truncated = cut)
         }
         return try {
             val (rest, total) = readRest(link, embed.token, offset = embed.rawCount)

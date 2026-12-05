@@ -25,9 +25,9 @@ interface LocalSongDao {
     @Query(
         """
         SELECT * FROM local_songs
-        WHERE title LIKE '%' || :query || '%'
-           OR artist LIKE '%' || :query || '%'
-           OR album LIKE '%' || :query || '%'
+        WHERE title LIKE '%' || :query || '%' ESCAPE '\'
+           OR artist LIKE '%' || :query || '%' ESCAPE '\'
+           OR album LIKE '%' || :query || '%' ESCAPE '\'
         ORDER BY title COLLATE NOCASE ASC
         """
     )

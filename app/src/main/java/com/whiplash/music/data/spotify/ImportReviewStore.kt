@@ -115,7 +115,15 @@ class ImportReviewStore(
         val f = file ?: return
         scope.launch {
             loaded.await()
-            lock.withLock { runCatching { f.writeText(encode(_reviews.value)) } }
+            lock.withLock {
+                runCatching {
+                    // Written aside and swapped in, so a kill mid-write can't
+                    // leave a half file that loses every review.
+                    val tmp = java.io.File(f.path + ".tmp")
+                    tmp.writeText(encode(_reviews.value))
+                    if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+                }
+            }
         }
     }
 

@@ -200,9 +200,11 @@ class MediaStoreScanner(private val context: Context) {
         /**
          * The saved duration for a file that hasn't changed since it was
          * saved (same modified time and size), or null when it must be read.
+         * A saved 0 (the file couldn't be read) is reused too: reading the
+         * same unreadable file again on every scan only slows scans down.
          */
         internal fun reusableDurationMs(saved: LocalSongEntity?, dateModifiedSec: Long, sizeBytes: Long): Long? =
-            saved?.takeIf { it.dateModifiedEpochSec == dateModifiedSec && it.sizeBytes == sizeBytes && it.durationMs > 0 }?.durationMs
+            saved?.takeIf { it.dateModifiedEpochSec == dateModifiedSec && it.sizeBytes == sizeBytes }?.durationMs
 
         /** A tag value, or null when it's blank or Android's "<unknown>" placeholder. */
         internal fun cleanTag(value: String?): String? =

@@ -99,8 +99,16 @@ class DownloadManager(
      */
     private fun isBlockedByWifiOnly(): Boolean {
         val repo = settingsRepository ?: return false
-        val wifiOnly = downloadWifiOnly.value
-            ?: kotlinx.coroutines.runBlocking { repo.downloadWifiOnly.first() }
+        // Not read yet (the first moments after launch): allowed here, and
+        // checked again from settings once the download's turn comes.
+        val wifiOnly = downloadWifiOnly.value ?: return false
+        return wifiOnly && repo.isActiveNetworkMetered()
+    }
+
+    /** The same check for the download worker, which may wait for the setting. */
+    private suspend fun isBlockedByWifiOnlyNow(): Boolean {
+        val repo = settingsRepository ?: return false
+        val wifiOnly = downloadWifiOnly.value ?: repo.downloadWifiOnly.first()
         return wifiOnly && repo.isActiveNetworkMetered()
     }
 
@@ -280,7 +288,7 @@ class DownloadManager(
                 _progress.update { it - track.id }
                 return@withPermit
             }
-            if (isBlockedByWifiOnly()) {
+            if (isBlockedByWifiOnlyNow()) {
                 _progress.update { it - track.id }
                 if (!wifiOnlySkipToastShown.getAndSet(true)) showWifiOnlyToast()
                 return@withPermit
@@ -346,7 +354,13 @@ class DownloadManager(
             // it gives AnimatedContent/the UI a real chance to show it.
             _progress.update { it + (track.id to DownloadProgress(track.id, 0L, 0L, failed = true)) }
             com.whiplash.music.ui.common.ToastController.show("Download failed: ${track.title.truncateForToast()}")
-            kotlinx.coroutines.delay(FAILED_STATE_VISIBLE_MS)
+            // Cleared later without holding this download's slot, so a batch
+            // with unavailable songs doesn't slow the rest down.
+            scope.launch {
+                kotlinx.coroutines.delay(FAILED_STATE_VISIBLE_MS)
+                _progress.update { current -> if (current[track.id]?.failed == true) current - track.id else current }
+            }
+            return
         }
         _progress.update { it - track.id }
     }
@@ -537,8 +551,19 @@ class DownloadManager(
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body ?: return@withContext null
-                body.byteStream().use { input ->
-                    FileOutputStream(destination).use { output -> input.copyTo(output) }
+                // Written aside first: a dropped connection leaves neither a
+                // half picture nor a lost earlier cover.
+                val partial = File(artworkDir, "$trackId.jpg.part")
+                try {
+                    body.byteStream().use { input ->
+                        FileOutputStream(partial).use { output -> input.copyTo(output) }
+                    }
+                    if (!partial.renameTo(destination)) {
+                        destination.delete()
+                        if (!partial.renameTo(destination)) return@withContext null
+                    }
+                } finally {
+                    partial.delete()
                 }
             }
             destination.absolutePath

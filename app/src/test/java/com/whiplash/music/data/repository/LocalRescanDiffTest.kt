@@ -47,8 +47,11 @@ class LocalRescanDiffTest {
         assertNull(MediaStoreScanner.reusableDurationMs(song(1), 100, 6_000))
     }
 
-    @Test fun noSavedRowOrNoSavedDurationMeansRead() {
+    @Test fun noSavedRowMeansRead() {
         assertNull(MediaStoreScanner.reusableDurationMs(null, 100, 5_000))
-        assertNull(MediaStoreScanner.reusableDurationMs(song(1, duration = 0), 100, 5_000))
+    }
+
+    @Test fun anUnreadableUnchangedFileIsNotReadAgain() {
+        assertEquals(0L, MediaStoreScanner.reusableDurationMs(song(1, duration = 0), 100, 5_000))
     }
 }

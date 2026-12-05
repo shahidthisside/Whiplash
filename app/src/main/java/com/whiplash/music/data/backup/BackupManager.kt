@@ -150,6 +150,9 @@ class BackupManager(
             database.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
 
             val songIds = mutableSetOf<String>()
+            // Songs on the phone are stored by MediaStore id, which another phone
+            // (or a rescan) numbers differently; their names let a restore find them.
+            val localIds = mutableSetOf<String>()
             val manifest = JSONArray()
             val categoryPayloads = mutableMapOf<BackupCategory, JSONArray>()
 
@@ -158,7 +161,10 @@ class BackupManager(
                 val playlistsJson = JSONArray()
                 for (playlist in playlists) {
                     val tracks = database.playlistDao().observeTracks(playlist.id).first()
-                    tracks.forEach { if (it.source == MediaSource.YOUTUBE || it.source == MediaSource.DOWNLOAD) songIds += it.trackId }
+                    tracks.forEach {
+                        if (it.source == MediaSource.YOUTUBE || it.source == MediaSource.DOWNLOAD) songIds += it.trackId
+                        if (it.source == MediaSource.LOCAL) localIds += it.trackId
+                    }
                     playlistsJson.put(
                         JSONObject().apply {
                             put("id", playlist.id)
@@ -191,7 +197,10 @@ class BackupManager(
 
             if (BackupCategory.FAVORITES in categories) {
                 val favorites = database.favoriteDao().observeAll().first()
-                favorites.forEach { if (it.source == MediaSource.YOUTUBE || it.source == MediaSource.DOWNLOAD) songIds += it.trackId }
+                favorites.forEach {
+                    if (it.source == MediaSource.YOUTUBE || it.source == MediaSource.DOWNLOAD) songIds += it.trackId
+                    if (it.source == MediaSource.LOCAL) localIds += it.trackId
+                }
                 categoryPayloads[BackupCategory.FAVORITES] = JSONArray().apply {
                     favorites.forEach {
                         put(
@@ -228,6 +237,7 @@ class BackupManager(
                             val source = cursor.getString(sourceIdx)
                             val trackId = cursor.getString(trackIdIdx)
                             if (source == MediaSource.YOUTUBE.name || source == MediaSource.DOWNLOAD.name) songIds += trackId
+                            if (source == MediaSource.LOCAL.name) localIds += trackId
                             put(
                                 JSONObject().apply {
                                     put("id", cursor.getLong(idIdx))
@@ -351,6 +361,7 @@ class BackupManager(
                     radioLearnedStore?.load()?.let { put(RADIO_LEARNED_KEY, it) }
                 }
                 put("songs", songsJson)
+                put(LOCAL_SONGS_KEY, localSongsJson(localIds))
             }
 
             context.contentResolver.openOutputStream(destination)?.use { rawOut ->
@@ -358,12 +369,55 @@ class BackupManager(
                     zipOut.putNextEntry(ZipEntry(ZIP_MANIFEST_ENTRY))
                     zipOut.write(root.toString().toByteArray(Charsets.UTF_8))
                     zipOut.closeEntry()
+                    // Pictures picked from the gallery for playlists and Library pages.
+                    coverFoldersFor(categories).forEach { folder ->
+                        File(context.filesDir, folder).listFiles()?.filter { it.isFile && BackupFiles.COVER_FILE.matches(it.name) }?.forEach { f ->
+                            zipOut.putNextEntry(ZipEntry("${BackupFiles.COVERS_PREFIX}$folder/${f.name}"))
+                            f.inputStream().use { it.copyTo(zipOut) }
+                            zipOut.closeEntry()
+                        }
+                    }
+                    // Lyrics picked in Search lyrics, kept as their own small files.
+                    if (BackupCategory.SETTINGS in categories) {
+                        lyricsPicksDir().listFiles()?.filter { BackupFiles.LYRICS_PICK_FILE.matches(it.name) }?.forEach { f ->
+                            zipOut.putNextEntry(ZipEntry(BackupFiles.LYRICS_PICKS_PREFIX + f.name))
+                            f.inputStream().use { it.copyTo(zipOut) }
+                            zipOut.closeEntry()
+                        }
+                    }
                 }
             } ?: return@withContext false
             true
         }.onFailure { Log.w(TAG, "backupSelective() failed", it) }.getOrDefault(false)
     }
 
+
+    private suspend fun localSongsJson(ids: Set<String>): JSONArray = JSONArray().apply {
+        val numeric = ids.mapNotNull { it.toLongOrNull() }
+        numeric.chunked(SQLITE_MAX_VARIABLES).flatMap { database.localSongDao().getByIds(it) }.forEach { song ->
+            put(
+                JSONObject().apply {
+                    put("id", song.mediaStoreId.toString())
+                    put("title", song.title)
+                    put("artist", song.artist)
+                    put("durationMs", song.durationMs)
+                }
+            )
+        }
+    }
+
+    /**
+     * Maps a phone song's id in the backup to its id on this phone: the same
+     * id if it's still the same song, otherwise the song with the same title
+     * and artist, or null when this phone doesn't have it (the row is skipped
+     * rather than pointing at a different song). Backups from before names
+     * were saved keep their ids as they are.
+     */
+    private suspend fun localIdResolver(json: JSONObject): (String) -> String? =
+        BackupFiles.localIdResolver(
+            json.optJSONArray(LOCAL_SONGS_KEY),
+            database.localSongDao().getAll().map { BackupFiles.LocalSong(it.mediaStoreId.toString(), it.title, it.artist) },
+        )
 
     private suspend fun playEventsJson(): JSONArray = JSONArray().apply {
         database.playEventDao().all().forEach { e ->
@@ -486,6 +540,11 @@ class BackupManager(
         put("quickPicksGridCount", settingsRepository.quickPicksGridCount.first())
         put("playlistsListView", settingsRepository.playlistsListView.first())
         put("homeShelvesEnabled", settingsRepository.homeShelvesEnabled.first())
+        put("homeGreetingEnabled", settingsRepository.homeGreetingEnabled.first())
+        // The cover picked for All songs, Downloads and Liked songs ("" = automatic).
+        // A gallery picture missing on the other phone falls back to the first song's cover.
+        LIBRARY_COVER_PAGES.forEach { page -> put("libraryCover_$page", settingsRepository.libraryCover(page).first().orEmpty()) }
+        settingsRepository.onboardingDone.first()?.let { put("onboardingDone", it) }
         put("exploreEnabled", settingsRepository.exploreEnabled.first())
         put("replayEnabled", settingsRepository.replayEnabled.first())
         put("playerHeroArtwork", settingsRepository.playerHeroArtwork.first())
@@ -557,6 +616,14 @@ class BackupManager(
         }
         if (s.has("exploreEnabled")) {
             runCatching { settingsRepository.setExploreEnabled(s.getBoolean("exploreEnabled")) }
+        }
+        LIBRARY_COVER_PAGES.forEach { page ->
+            if (s.has("libraryCover_$page")) runCatching { settingsRepository.setLibraryCover(page, s.getString("libraryCover_$page").let { relocatedCover(it, "library_covers") }) }
+        }
+        // Only ever marks onboarding done: a restore never sends someone back through it.
+        if (s.optBoolean("onboardingDone", false)) runCatching { settingsRepository.setOnboardingDone(true) }
+        if (s.has("homeGreetingEnabled")) {
+            runCatching { settingsRepository.setHomeGreetingEnabled(s.getBoolean("homeGreetingEnabled")) }
         }
         if (s.has("homeShelvesEnabled")) {
             runCatching { settingsRepository.setHomeShelvesEnabled(s.getBoolean("homeShelvesEnabled")) }
@@ -660,13 +727,26 @@ class BackupManager(
      */
     suspend fun restoreSelective(source: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
+            val lyricPicks = mutableListOf<Pair<String, ByteArray>>()
+            val covers = mutableListOf<Triple<String, String, ByteArray>>()
+            var coverBytes = 0L
             val root = context.contentResolver.openInputStream(source)?.use { rawIn ->
                 ZipInputStream(rawIn.buffered()).use { zipIn ->
                     var entry = zipIn.nextEntry
                     var manifestJson: String? = null
                     while (entry != null) {
-                        if (entry.name == ZIP_MANIFEST_ENTRY) {
+                        val name = entry.name
+                        if (name == ZIP_MANIFEST_ENTRY) {
                             manifestJson = zipIn.readBytes().toString(Charsets.UTF_8)
+                        } else if (BackupFiles.lyricsPickEntry(name) != null && lyricPicks.size < MAX_LYRICS_PICKS) {
+                            readCapped(zipIn, MAX_LYRICS_PICK_BYTES)?.let { lyricPicks += BackupFiles.lyricsPickEntry(name)!! to it }
+                        } else if (coverBytes < MAX_COVER_BYTES) {
+                            BackupFiles.coverEntry(name)?.let { (folder, file) ->
+                                readCapped(zipIn, MAX_ONE_COVER_BYTES)?.let { bytes ->
+                                    coverBytes += bytes.size
+                                    covers += Triple(folder, file, bytes)
+                                }
+                            }
                         }
                         zipIn.closeEntry()
                         entry = zipIn.nextEntry
@@ -699,6 +779,11 @@ class BackupManager(
             // library had in fact been half-overwritten, with no way to tell
             // how far it got. Running it inside one transaction makes the
             // database side genuinely all-or-nothing.
+            // Cover pictures go back first, so playlists restored next find them.
+            covers.forEach { (folder, file, bytes) ->
+                val target = File(File(context.filesDir, folder).apply { mkdirs() }, file)
+                if (!target.exists()) runCatching { target.writeBytes(bytes) }
+            }
             database.withTransaction {
                 restoreDatabaseCategories(json)
             }
@@ -706,6 +791,14 @@ class BackupManager(
 
             json.optJSONArray(BackupCategory.SETTINGS.name)?.let { settingsArray ->
                 if (settingsArray.length() > 0) applySettings(settingsArray.getJSONObject(0))
+            }
+            // A pick made on this phone since the backup wins over the backup's.
+            if (lyricPicks.isNotEmpty()) {
+                val dir = lyricsPicksDir().apply { mkdirs() }
+                lyricPicks.forEach { (name, bytes) ->
+                    val target = File(dir, name)
+                    if (!target.exists()) runCatching { target.writeBytes(bytes) }
+                }
             }
 
             true
@@ -783,6 +876,7 @@ class BackupManager(
                                     dbFile.outputStream().use { out -> staged.inputStream().use { it.copyTo(out) } }
                                     staged.delete()
                                 }
+                                com.whiplash.music.data.sync.CloudSyncManager.forgetMergeBase(context)
                                 restoredAnything = true
                             }
                             SETTINGS_FILENAME -> {
@@ -803,6 +897,20 @@ class BackupManager(
     }
 
 
+    private fun isMissingLocalCover(stored: String) = BackupFiles.isMissingLocalCover(stored)
+
+    private fun relocatedCover(stored: String, folder: String) = BackupFiles.relocatedCover(stored, context.filesDir, folder)
+
+    private fun coverFoldersFor(categories: Set<BackupCategory>): List<String> = buildList {
+        if (BackupCategory.PLAYLISTS in categories) add("playlist_covers")
+        if (BackupCategory.SETTINGS in categories) add("library_covers")
+    }
+
+    private fun readCapped(input: java.io.InputStream, max: Int) = BackupFiles.readCapped(input, max)
+
+    /** Where Search lyrics picks live (see WhiplashApplication.lyricsPicks). */
+    private fun lyricsPicksDir() = File(context.filesDir, "lyrics_picks")
+
     /** Opens [file] read-only and checks it's an intact Whiplash database this version can open. */
     private fun isUsableDatabase(file: File): Boolean = runCatching {
         android.database.sqlite.SQLiteDatabase.openDatabase(
@@ -822,6 +930,7 @@ class BackupManager(
      * database, so they cannot participate in a SQLite transaction.
      */
     private suspend fun restoreDatabaseCategories(json: JSONObject) {
+        val localId = localIdResolver(json)
         // Songs first — every category's own references depend on
         // these rows already existing to resolve correctly.
         json.optJSONArray("songs")?.let { songs ->
@@ -863,7 +972,9 @@ class BackupManager(
                     PlaylistEntity(
                         name = p.getString("name"),
                         description = p.optString("description").takeIf { p.has("description") && !p.isNull("description") },
-                        artworkUrl = p.optString("artworkUrl").takeIf { p.has("artworkUrl") && !p.isNull("artworkUrl") },
+                        artworkUrl = p.optString("artworkUrl").takeIf { p.has("artworkUrl") && !p.isNull("artworkUrl") }
+                            ?.let { relocatedCover(it, "playlist_covers") }
+                            ?.takeUnless { isMissingLocalCover(it) },
                         createdAtEpochMs = p.getLong("createdAtEpochMs"),
                         updatedAtEpochMs = p.getLong("updatedAtEpochMs"),
                         // Absent in backups from before pinning existed → unpinned.
@@ -873,10 +984,12 @@ class BackupManager(
                 val tracks = p.optJSONArray("tracks") ?: JSONArray()
                 for (j in 0 until tracks.length()) {
                     val t = tracks.getJSONObject(j)
+                    val source = MediaSource.valueOf(t.getString("source"))
+                    val trackId = if (source == MediaSource.LOCAL) localId(t.getString("trackId")) ?: continue else t.getString("trackId")
                     database.playlistDao().addTrack(
                         playlistId = newId,
-                        trackId = t.getString("trackId"),
-                        source = MediaSource.valueOf(t.getString("source")),
+                        trackId = trackId,
+                        source = source,
                         addedAtEpochMs = t.getLong("addedAtEpochMs"),
                     )
                 }
@@ -886,10 +999,12 @@ class BackupManager(
         json.optJSONArray(BackupCategory.FAVORITES.name)?.let { favorites ->
             for (i in 0 until favorites.length()) {
                 val f = favorites.getJSONObject(i)
+                val source = MediaSource.valueOf(f.getString("source"))
+                val trackId = if (source == MediaSource.LOCAL) localId(f.getString("trackId")) ?: continue else f.getString("trackId")
                 database.favoriteDao().add(
                     FavoriteEntity(
-                        trackId = f.getString("trackId"),
-                        source = MediaSource.valueOf(f.getString("source")),
+                        trackId = trackId,
+                        source = source,
                         addedAtEpochMs = f.getLong("addedAtEpochMs"),
                     )
                 )
@@ -901,12 +1016,14 @@ class BackupManager(
                 .mapTo(HashSet()) { Triple(it.trackId, it.source, it.playedAtEpochMs) }
             for (i in 0 until history.length()) {
                 val h = history.getJSONObject(i)
-                val key = Triple(h.getString("trackId"), MediaSource.valueOf(h.getString("source")), h.getLong("playedAtEpochMs"))
+                val source = MediaSource.valueOf(h.getString("source"))
+                val trackId = if (source == MediaSource.LOCAL) localId(h.getString("trackId")) ?: continue else h.getString("trackId")
+                val key = Triple(trackId, source, h.getLong("playedAtEpochMs"))
                 if (!existingPlays.add(key)) continue
                 database.historyDao().insert(
                     HistoryEntity(
-                        trackId = h.getString("trackId"),
-                        source = MediaSource.valueOf(h.getString("source")),
+                        trackId = trackId,
+                        source = source,
                         playedAtEpochMs = h.getLong("playedAtEpochMs"),
                     )
                 )
@@ -935,7 +1052,7 @@ class BackupManager(
                     )
                 }.getOrNull()
             }
-            if (entities.isNotEmpty()) database.replayTallyDao().upsertAll(entities)
+            if (entities.isNotEmpty()) database.replayTallyDao().mergeAll(entities)
         }
 
         json.optJSONArray(BackupCategory.PINNED.name)?.let { pinned ->
@@ -986,6 +1103,13 @@ class BackupManager(
     }
 
     companion object {
+        /** Library pages with a choosable cover (see LibraryPageCover.kt). */
+        val LIBRARY_COVER_PAGES = listOf("songs", "downloads", "favorites")
+        private const val LOCAL_SONGS_KEY = "localSongs"
+        private const val MAX_COVER_BYTES = 64L * 1024 * 1024
+        private const val MAX_ONE_COVER_BYTES = 12 * 1024 * 1024
+        private const val MAX_LYRICS_PICK_BYTES = 1024 * 1024
+        private const val MAX_LYRICS_PICKS = 5000
         private const val DB_NAME = "whiplash.db"
         private const val DB_SCHEMA_VERSION = com.whiplash.music.data.local.WHIPLASH_DB_VERSION
         private const val SETTINGS_FILENAME = "whiplash_settings.preferences_pb"

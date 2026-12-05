@@ -67,4 +67,15 @@ class SharedLinkTest {
         assertNull(SharedLink.parse(""))
         assertNull(SharedLink.parse(null))
     }
+
+    @Test fun aStrayPercentInTheLinkStillOpensTheSong() {
+        assertEquals(SharedLink.Song("8Xv_Hg8o1fw"), SharedLink.parse("https://www.youtube.com/watch?v=8Xv_Hg8o1fw&si=50%"))
+    }
+
+    @Test fun aWatchLinkWithOnlyAListOpensThePlaylist() {
+        assertEquals(
+            SharedLink.Collection("https://music.youtube.com/playlist?list=OLAK5uy_mO6LoBQmkXq6ZPyLQ6snqEs_IBlmbZAao"),
+            SharedLink.parse("https://music.youtube.com/watch?list=OLAK5uy_mO6LoBQmkXq6ZPyLQ6snqEs_IBlmbZAao"),
+        )
+    }
 }

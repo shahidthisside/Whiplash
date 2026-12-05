@@ -403,6 +403,27 @@ class SettingsRepository(context: Context) {
         dataStore.edit { prefs -> prefs[EXPLORE_KEY] = enabled }
     }
 
+    /** The greeting card at the top of Home ("Good evening"). Default on. */
+    val homeGreetingEnabled: Flow<Boolean> = dataStore.data.map { prefs -> prefs[HOME_GREETING_KEY] ?: true }
+
+    suspend fun setHomeGreetingEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[HOME_GREETING_KEY] = enabled }
+    }
+
+    /**
+     * The cover chosen for a Library page ([page] is "downloads", "songs" or "favorites"):
+     * "song:<uri>", "image:<file uri>", or null for the first song's cover.
+     */
+    fun libraryCover(page: String): Flow<String?> =
+        dataStore.data.map { prefs -> prefs[stringPreferencesKey("library_cover_$page")]?.takeIf { it.isNotBlank() } }
+
+    suspend fun setLibraryCover(page: String, value: String?) {
+        dataStore.edit { prefs ->
+            val key = stringPreferencesKey("library_cover_$page")
+            if (value.isNullOrBlank()) prefs.remove(key) else prefs[key] = value
+        }
+    }
+
     /** Home recommendation shelves (albums/playlists from artists you play). Default on. */
     val homeShelvesEnabled: Flow<Boolean> = dataStore.data.map { prefs -> prefs[HOME_SHELVES_KEY] ?: true }
 
@@ -680,6 +701,7 @@ class SettingsRepository(context: Context) {
         val SHOW_ACCOUNT_PHOTO_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("show_account_photo")
         val REPLAY_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("replay_enabled")
         val HOME_SHELVES_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("home_shelves_enabled")
+        val HOME_GREETING_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("home_greeting_enabled")
         val PLAYLISTS_LIST_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("playlists_list_view")
         val QUICK_PICKS_GRID_COUNT_KEY: Preferences.Key<Int> = androidx.datastore.preferences.core.intPreferencesKey("quick_picks_grid_count")
         val QUICK_PICKS_GRID_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("quick_picks_grid_view")
