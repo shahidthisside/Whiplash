@@ -31,6 +31,8 @@ data class SearchUiState(
     val playlists: List<YoutubePlaylistResult> = emptyList(),
     val artists: List<YoutubeArtistResult> = emptyList(),
     val suggestions: List<String> = emptyList(),
+    /** Songs, artists and playlists suggested for what's typed, with covers. */
+    val suggestionItems: List<com.whiplash.music.domain.model.SuggestionItem> = emptyList(),
     val isSearching: Boolean = false,
     /** Albums / playlists / artists still on their first load for this query (skeleton, not "none found"). */
     val loadingAlbums: Boolean = false,
@@ -216,6 +218,7 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                     playlists = emptyList(),
                     artists = emptyList(),
                     suggestions = emptyList(),
+                    suggestionItems = emptyList(),
                     hasSearched = false,
                     isSearching = false,
                     errorMessage = null,
@@ -235,7 +238,9 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
             return
         }
 
-        if (wasShowingResults) {
+        // Also while the first search is still loading: its results would
+        // otherwise land under the new text.
+        if (wasShowingResults || _state.value.isSearching) {
             searchJob?.cancel()
             loadMoreJob?.cancel()
             clearSessions()
@@ -259,18 +264,21 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                     isLoadingMoreAlbums = false,
                     isLoadingMorePlaylists = false,
                     isLoadingMoreArtists = false,
+                    loadingAlbums = false,
+                    loadingPlaylists = false,
+                    loadingArtists = false,
                 )
             }
         }
 
         suggestionsJob = viewModelScope.launch {
             delay(SUGGESTIONS_DEBOUNCE_MS)
-            val suggestions = repository.getSuggestions(query)
+            val suggestions = repository.getRichSuggestions(query)
             // A newer keystroke may have already changed the query while
             // this suggestion lookup was in flight — only apply results
             // that are still relevant to what's currently typed.
             if (_state.value.query == query) {
-                _state.update { it.copy(suggestions = suggestions) }
+                _state.update { it.copy(suggestions = suggestions.queries, suggestionItems = suggestions.items) }
             }
         }
     }
@@ -300,6 +308,7 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 loadingPlaylists = true,
                 loadingArtists = true,
                 suggestions = emptyList(),
+                suggestionItems = emptyList(),
                 hasMoreSongs = true,
                 hasMoreAlbums = true,
                 hasMorePlaylists = true,
@@ -354,7 +363,7 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 // flicker -> results), distinct from the first "tap
                 // suggestion -> black screen" bug already fixed above.
                 val shown = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { fresh.dedupeSearchResults(query) }
-                _state.update { it.copy(results = shown, hasSearched = true, isSearching = false) }
+                _state.update { it.copy(results = shown, hasSearched = true, isSearching = false, errorMessage = null) }
             } catch (failure: ProviderFailure) {
                 songsError = failure.toUserFacingMessage("Search failed")
                 _state.update { it.copy(hasSearched = true, isSearching = false, errorMessage = songsError) }
@@ -367,13 +376,13 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
             // failure (see SearchUiState.albumsError) so a network/extraction
             // error shows a real, retryable error state for that tab instead
             // of silently masquerading as "no results".
-            runCatching { repository.searchAlbums(query) }
+            com.whiplash.music.domain.util.runCatchingCancellable { repository.searchAlbums(query) }
                 .onSuccess { albums -> _state.update { it.copy(albums = albums, albumsError = null, loadingAlbums = false) } }
                 .onFailure { failure -> _state.update { it.copy(albumsError = failure.toUserFacingMessage("Couldn't load albums"), loadingAlbums = false) } }
-            runCatching { repository.searchPlaylists(query) }
+            com.whiplash.music.domain.util.runCatchingCancellable { repository.searchPlaylists(query) }
                 .onSuccess { playlists -> _state.update { it.copy(playlists = playlists, playlistsError = null, loadingPlaylists = false) } }
                 .onFailure { failure -> _state.update { it.copy(playlistsError = failure.toUserFacingMessage("Couldn't load playlists"), loadingPlaylists = false) } }
-            runCatching { repository.searchArtists(query) }
+            com.whiplash.music.domain.util.runCatchingCancellable { repository.searchArtists(query) }
                 .onSuccess { artists -> _state.update { it.copy(artists = artists, artistsError = null, loadingArtists = false) } }
                 .onFailure { failure -> _state.update { it.copy(artistsError = failure.toUserFacingMessage("Couldn't load artists"), loadingArtists = false) } }
         }
@@ -425,7 +434,9 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 SearchResultTab.SONGS -> {
                     val session = songsSession ?: return@launch
                     _state.update { it.copy(isLoadingMoreSongs = true) }
-                    val page = runCatching { session.loadNextPage() }.getOrNull()
+                    val page = com.whiplash.music.domain.util.runCatchingCancellable { session.loadNextPage() }.getOrNull()
+                    // A new search replaced this list meanwhile: its page doesn't belong there.
+                    if (songsSession !== session) return@launch
                     _state.update {
                         it.copy(
                             // Deduplicated by video id: real YouTube search
@@ -453,7 +464,9 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 SearchResultTab.ALBUMS -> {
                     val session = albumsSession ?: return@launch
                     _state.update { it.copy(isLoadingMoreAlbums = true) }
-                    val page = runCatching { session.loadNextPage() }.getOrNull()
+                    val page = com.whiplash.music.domain.util.runCatchingCancellable { session.loadNextPage() }.getOrNull()
+                    // A new search replaced this list meanwhile: its page doesn't belong there.
+                    if (albumsSession !== session) return@launch
                     _state.update {
                         it.copy(
                             albums = if (page != null) dedupeAppend(it.albums, page.items) { r -> r.url } else it.albums,
@@ -465,7 +478,9 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 SearchResultTab.PLAYLISTS -> {
                     val session = playlistsSession ?: return@launch
                     _state.update { it.copy(isLoadingMorePlaylists = true) }
-                    val page = runCatching { session.loadNextPage() }.getOrNull()
+                    val page = com.whiplash.music.domain.util.runCatchingCancellable { session.loadNextPage() }.getOrNull()
+                    // A new search replaced this list meanwhile: its page doesn't belong there.
+                    if (playlistsSession !== session) return@launch
                     _state.update {
                         it.copy(
                             playlists = if (page != null) dedupeAppend(it.playlists, page.items) { r -> r.url } else it.playlists,
@@ -477,7 +492,9 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
                 SearchResultTab.ARTISTS -> {
                     val session = artistsSession ?: return@launch
                     _state.update { it.copy(isLoadingMoreArtists = true) }
-                    val page = runCatching { session.loadNextPage() }.getOrNull()
+                    val page = com.whiplash.music.domain.util.runCatchingCancellable { session.loadNextPage() }.getOrNull()
+                    // A new search replaced this list meanwhile: its page doesn't belong there.
+                    if (artistsSession !== session) return@launch
                     _state.update {
                         it.copy(
                             artists = if (page != null) dedupeAppend(it.artists, page.items) { r -> r.channelUrl } else it.artists,
@@ -508,6 +525,16 @@ class SearchViewModel(private val repository: YoutubeSearchRepository) : ViewMod
         albumsSession = null
         playlistsSession = null
         artistsSession = null
+    }
+
+    /**
+     * Remembers [query] as a recent search without running it: tapping a
+     * song, artist or playlist straight from the suggestions counts as
+     * having searched for what was typed, as in YouTube Music.
+     */
+    fun recordQuery(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch { runCatching { repository.recordSearch(query.trim()) } }
     }
 
     /** Removes one entry from the recent-searches list (its row's "x" button). */

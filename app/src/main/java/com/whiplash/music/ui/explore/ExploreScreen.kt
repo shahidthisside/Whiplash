@@ -5,8 +5,14 @@ package com.whiplash.music.ui.explore
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,8 +57,10 @@ import com.whiplash.music.WhiplashApplication
 import com.whiplash.music.domain.model.EXPLORE_GENRES
 import com.whiplash.music.domain.model.ExploreGenre
 import com.whiplash.music.domain.model.PlayableItem
+import com.whiplash.music.domain.model.YoutubeArtistResult
 import com.whiplash.music.domain.model.YoutubePlaylistResult
 import com.whiplash.music.ui.common.ToastController
+import com.whiplash.music.ui.home.HomeSectionTitle
 import com.whiplash.music.ui.home.HomeShelfRow
 import com.whiplash.music.ui.home.HomeViewModel.ShelfItem
 import com.whiplash.music.ui.home.ShelfSkeleton
@@ -82,76 +90,242 @@ private val TILE_COLORS = listOf(
 )
 
 /**
- * 4.3 Explore, shown on Search's start screen: New releases and Charts
- * shelves, then a Moods & genres grid. Tapping an album/playlist opens it;
- * long-press opens the full album/playlist menu; a genre opens its page.
+ * 4.3 Explore, shown on Search's start screen, from YouTube Music's own
+ * pages: Trending songs (numbered, with Play all), a few Moods tiles, New
+ * releases, Charts, Top artists, then the Genres tiles. When those pages can't be read it
+ * falls back to searched shelves and the built-in genre tiles. Tapping an
+ * album/playlist opens it; long-press opens its menu; a tile opens its page.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreSection(
     onOpenCollection: (YoutubePlaylistResult) -> Unit,
     onOpenGenre: (ExploreGenre) -> Unit,
-    onPlayTrack: (PlayableItem) -> Unit,
+    onPlayQueue: (List<PlayableItem>, Int) -> Unit,
+    onOpenArtist: (YoutubeArtistResult) -> Unit,
+    fallbackArtists: @Composable () -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as WhiplashApplication
-    val viewModel: ExploreViewModel = viewModel(factory = ExploreViewModelFactory(app.youtubeSearchRepository))
-    val shelves by viewModel.shelves.collectAsState()
+    val viewModel: ExploreViewModel = viewModel(factory = ExploreViewModelFactory(app.youtubeSearchRepository, app.exploreFeedRepository))
+    val feed by viewModel.feed.collectAsState()
+    val fallback by viewModel.fallbackShelves.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val genreArt by viewModel.genreArt.collectAsState()
     var sheetCollection by remember { mutableStateOf<YoutubePlaylistResult?>(null) }
+    var sheetSong by remember { mutableStateOf<PlayableItem?>(null) }
     val haptic = LocalHapticFeedback.current
 
     val onClick: (ShelfItem) -> Unit = { item ->
         when (item) {
             is ShelfItem.Collection -> onOpenCollection(item.collection)
-            is ShelfItem.Track -> onPlayTrack(item.track)
+            is ShelfItem.Track -> onPlayQueue(listOf(item.track), 0)
         }
     }
     val onLongClick: (ShelfItem) -> Unit = { item ->
-        if (item is ShelfItem.Collection) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            sheetCollection = item.collection
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        when (item) {
+            is ShelfItem.Collection -> sheetCollection = item.collection
+            is ShelfItem.Track -> sheetSong = item.track
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceLg)) {
+        val f = feed
         when {
-            shelves.isNotEmpty() -> shelves.forEach { HomeShelfRow(it, it.items, onClick, onLongClick) }
-            isLoading -> { ShelfSkeleton(); ShelfSkeleton() }
-            else -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Couldn't load new releases and charts.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = WhiplashColors.textSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-                GlassButton(text = "Retry", onClick = viewModel::retry)
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
-            Text(
-                text = "Moods & genres",
-                style = MaterialTheme.typography.titleMedium,
-                color = WhiplashColors.textPrimary,
-            )
-            EXPLORE_GENRES.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
-                    pair.forEach { genre ->
-                        androidx.compose.runtime.LaunchedEffect(genre.id) { viewModel.requestGenreArt(genre) }
-                        GenreTile(genre, genreArt[genre.id], { onOpenGenre(genre) }, Modifier.weight(1f))
+            f != null -> {
+                if (f.trending.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
+                        HomeSectionTitle(
+                            title = "Trending",
+                            actionLabel = "Play all",
+                            onAction = { onPlayQueue(f.trending, 0) },
+                        )
+                        RankedSongColumns(
+                            f.trending,
+                            onPlay = { i -> onPlayQueue(f.trending, i) },
+                            onLongClick = { track ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                sheetSong = track
+                            },
+                        )
                     }
-                    if (pair.size == 1) Box(Modifier.weight(1f))
                 }
+                GenreGroup("Moods & moments", f.moods.ifEmpty { EXPLORE_GENRES.take(8) }, onOpenGenre, genreArt, viewModel::requestGenreArt, collapsedCount = 4)
+                if (f.newReleases.isNotEmpty()) {
+                    HomeShelfRow(
+                        title = "New releases",
+                        items = f.newReleases.map { ShelfItem.Collection(it) },
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+                if (f.charts.isNotEmpty()) {
+                    HomeShelfRow(
+                        title = "Charts",
+                        items = f.charts.map { ShelfItem.Collection(it) },
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+                if (f.topArtists.isNotEmpty()) {
+                    com.whiplash.music.ui.search.TrendingArtistsShelf(
+                        artists = f.topArtists,
+                        fallbackNames = emptyList(),
+                        onOpenArtist = onOpenArtist,
+                        onSearchName = {},
+                        title = "Top artists",
+                    )
+                } else {
+                    fallbackArtists()
+                }
+                GenreGroup("Genres", f.genres.ifEmpty { EXPLORE_GENRES.drop(8) }, onOpenGenre, genreArt, viewModel::requestGenreArt)
+            }
+            fallback.isNotEmpty() -> {
+                fallback.forEach { shelf ->
+                    HomeShelfRow(
+                        title = shelf.spec.title,
+                        items = shelf.items,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+                fallbackArtists()
+                GenreGroup("Moods & genres", EXPLORE_GENRES, onOpenGenre, genreArt, viewModel::requestGenreArt)
+            }
+            isLoading -> {
+                ShelfSkeleton()
+                ShelfSkeleton()
+            }
+            else -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Couldn't load Explore.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WhiplashColors.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassButton(text = "Retry", onClick = viewModel::retry)
+                }
+                fallbackArtists()
+                GenreGroup("Moods & genres", EXPLORE_GENRES, onOpenGenre, genreArt, viewModel::requestGenreArt)
             }
         }
     }
 
     com.whiplash.music.ui.search.CollectionMenuSheet(sheetCollection, onDismiss = { sheetCollection = null }, onOpen = onOpenCollection)
+    com.whiplash.music.ui.player.SongMenuSheet(sheetSong, onDismiss = { sheetSong = null })
+}
+
+/** Songs in columns of four with their chart position, scrolling sideways like Home's Quick picks. */
+@Composable
+private fun RankedSongColumns(
+    songs: List<PlayableItem.YoutubeTrack>,
+    onPlay: (Int) -> Unit,
+    onLongClick: (PlayableItem.YoutubeTrack) -> Unit,
+) {
+    val columns = songs.withIndex().toList().chunked(RANKED_ROWS)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columnWidth = if (columns.size > 1) maxWidth * 0.88f else maxWidth
+        val state = androidx.compose.foundation.lazy.rememberLazyListState()
+        LazyRow(
+            state = state,
+            flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state),
+            horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm),
+        ) {
+            items(columns.size, key = { "rank:" + columns[it].first().value.id }) { c ->
+                Column(Modifier.width(columnWidth)) {
+                    columns[c].forEach { (index, track) ->
+                        RankedSongRow(rank = index + 1, track = track, onClick = { onPlay(index) }, onLongClick = { onLongClick(track) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun RankedSongRow(rank: Int, track: PlayableItem.YoutubeTrack, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(WhiplashRadius.small))
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = "Play",
+                onClick = onClick,
+                onLongClickLabel = "More options",
+                onLongClick = onLongClick,
+            )
+            .semantics(mergeDescendants = true) { contentDescription = "$rank, ${track.title}, ${track.artist}" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = rank.toString(),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = WhiplashColors.textSecondary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.width(32.dp),
+        )
+        com.whiplash.music.ui.theme.GlassArtworkThumbnail(artworkUri = track.artworkUri, size = 52.dp)
+        Column(Modifier.weight(1f).padding(horizontal = GlassTokens.spaceSm)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = WhiplashColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = track.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = WhiplashColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * A titled grid of slim mood or genre tiles, two to a row. Long lists show
+ * their first rows with a Show all pill.
+ */
+@Composable
+private fun GenreGroup(
+    title: String,
+    genres: List<ExploreGenre>,
+    onOpenGenre: (ExploreGenre) -> Unit,
+    artwork: Map<String, String>,
+    requestArt: (ExploreGenre) -> Unit,
+    collapsedCount: Int = COLLAPSED_TILES,
+) {
+    if (genres.isEmpty()) return
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(title) { mutableStateOf(false) }
+    val collapsible = genres.size > collapsedCount
+    val shown = if (expanded || !collapsible) genres else genres.take(collapsedCount)
+    Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
+        HomeSectionTitle(
+            title = title,
+            actionLabel = if (collapsible) (if (expanded) "Show less" else "Show all") else null,
+            onAction = if (collapsible) ({ expanded = !expanded }) else null,
+        )
+        shown.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
+                pair.forEach { genre ->
+                    androidx.compose.runtime.LaunchedEffect(genre.id) { requestArt(genre) }
+                    GenreTile(genre, artwork[genre.id], { onOpenGenre(genre) }, Modifier.weight(1f))
+                }
+                if (pair.size == 1) Box(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 /**
@@ -194,6 +368,9 @@ private fun GenreTile(genre: ExploreGenre, artworkUrl: String?, onClick: () -> U
     }
 }
 
+private const val RANKED_ROWS = 4
+private const val COLLAPSED_TILES = 8
+
 // provenance: V2hpcGxhc2ggLSBTaGFoaWQgQW5zYXJp
 /** A mood/genre page: its playlists shelf, then songs (with the usual song menus). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -207,9 +384,9 @@ fun GenreScreen(
     val app = LocalContext.current.applicationContext as WhiplashApplication
     val viewModel: GenreViewModel = viewModel(
         key = "genre:${genre.id}",
-        factory = GenreViewModelFactory(app.youtubeSearchRepository, genre),
+        factory = GenreViewModelFactory(app.youtubeSearchRepository, app.exploreFeedRepository, genre),
     )
-    val playlists by viewModel.playlists.collectAsState()
+    val shelves by viewModel.shelves.collectAsState()
     val songs by viewModel.songs.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val failed by viewModel.failed.collectAsState()
@@ -223,7 +400,8 @@ fun GenreScreen(
         isRefreshing = isRefreshing,
         onRefresh = viewModel::refresh,
         state = pullState,
-        modifier = Modifier.fillMaxSize(),
+        // Drawn under the status bar like the other pages opened from Search.
+        modifier = Modifier.fillMaxSize().padding(top = com.whiplash.music.ui.theme.LocalStatusBarTop.current),
         indicator = {
             com.whiplash.music.ui.home.HomeRefreshIndicator(pullState, isRefreshing, Modifier.align(Alignment.TopCenter))
         },
@@ -237,29 +415,32 @@ fun GenreScreen(
                 PlainIconButton(contentDescription = "Back", onClick = onBack, size = 48.dp) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = WhiplashColors.textPrimary)
                 }
-                val shelf = playlists
-                val heroArt = (shelf?.items?.firstOrNull() as? ShelfItem.Collection)?.collection?.artworkUrl
+                val heroArt = (shelves.firstOrNull()?.items?.firstOrNull() as? ShelfItem.Collection)?.collection?.artworkUrl
+                val playlistCount = shelves.sumOf { it.items.size }
                 GenreHero(
                     genre = genre,
                     artworkUrl = heroArt,
                     summary = listOfNotNull(
                         songs.size.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
-                        shelf?.items?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 playlist" else "$it playlists" },
+                        playlistCount.takeIf { it > 0 }?.let { if (it == 1) "1 playlist" else "$it playlists" },
                     ).joinToString(" · ").ifBlank { if (isLoading) "Loading…" else "" },
                     onPlay = if (songs.isNotEmpty()) ({ onPlayQueue(songs, 0) }) else null,
                     onShuffle = if (songs.isNotEmpty()) ({ onPlayQueue(songs.shuffled(), 0) }) else null,
                 )
                 when {
-                    shelf != null -> HomeShelfRow(
-                        shelf, shelf.items,
-                        onClick = { (it as? ShelfItem.Collection)?.let { c -> onOpenCollection(c.collection) } },
-                        onLongClick = {
-                            (it as? ShelfItem.Collection)?.let { c ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                sheetCollection = c.collection
-                            }
-                        },
-                    )
+                    shelves.isNotEmpty() -> shelves.forEach { shelf ->
+                        HomeShelfRow(
+                            title = shelf.spec.title,
+                            items = shelf.items,
+                            onClick = { (it as? ShelfItem.Collection)?.let { c -> onOpenCollection(c.collection) } },
+                            onLongClick = {
+                                (it as? ShelfItem.Collection)?.let { c ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    sheetCollection = c.collection
+                                }
+                            },
+                        )
+                    }
                     isLoading -> ShelfSkeleton()
                 }
                 if (failed) {
@@ -273,12 +454,7 @@ fun GenreScreen(
                         GlassButton(text = "Retry", onClick = viewModel::load)
                     }
                 } else if (songs.isNotEmpty()) {
-                    Text(
-                        text = "Songs",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = WhiplashColors.textPrimary,
-                        modifier = Modifier.padding(top = GlassTokens.spaceSm).semantics { heading() },
-                    )
+                    Box(Modifier.semantics { heading() }) { HomeSectionTitle(title = "Songs") }
                 } else if (isLoading) {
                     repeat(4) { com.whiplash.music.ui.theme.ShimmerSkeletonRow() }
                 }
@@ -325,14 +501,6 @@ private fun GenreHero(
             )
         }
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
-            Text(
-                text = "MOOD & GENRE",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = MaterialTheme.typography.labelSmall.letterSpacing * 1.5f,
-                ),
-                color = Color.White.copy(alpha = 0.75f),
-            )
             Text(
                 text = genre.title,
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),

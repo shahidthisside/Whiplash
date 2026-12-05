@@ -72,9 +72,10 @@ class PaginatedSearchSession<T> internal constructor(
     suspend fun loadNextPage(): SearchPage<T>? = withContext(Dispatchers.IO) {
         try {
             val page = if (!hasFetchedInitialPage) {
-                hasFetchedInitialPage = true
+                // Marked fetched only once it worked, so a failed first
+                // page can be retried instead of ending the list.
                 extractor.fetchPage()
-                extractor.initialPage
+                extractor.initialPage.also { hasFetchedInitialPage = true }
             } else {
                 val cursor = currentNextPage ?: return@withContext null
                 extractor.getPage(cursor)
@@ -83,8 +84,12 @@ class PaginatedSearchSession<T> internal constructor(
             healthTracker.recordSuccess(YoutubeSearchProvider.PROVIDER_ID)
             SearchPage(mapItems(page.items), hasMore = currentNextPage != null)
         } catch (e: Exception) {
-            healthTracker.recordFailure(YoutubeSearchProvider.PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(YoutubeSearchProvider.PROVIDER_ID)
+            throw failure
         }
     }
 
@@ -139,8 +144,12 @@ class YoutubeSearchProvider(
             healthTracker.recordSuccess(PROVIDER_ID)
             results
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 
@@ -231,8 +240,12 @@ class YoutubeSearchProvider(
             healthTracker.recordSuccess(PROVIDER_ID)
             results
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 
@@ -276,8 +289,12 @@ class YoutubeSearchProvider(
             healthTracker.recordSuccess(PROVIDER_ID)
             results
         } catch (e: Exception) {
-            healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            // No connection says nothing about NewPipe itself; counting it would
+            // bench NewPipe for playback too (see NewPipePlaybackProvider).
+            if (failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 
@@ -378,8 +395,10 @@ class YoutubeSearchProvider(
             // change that breaks NewPipe shows up.)
             val badLink = e is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException ||
                 e is IllegalArgumentException
-            if (!badLink) healthTracker.recordFailure(PROVIDER_ID)
-            throw e.toProviderFailure()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            val failure = e.toProviderFailure()
+            if (!badLink && failure !is ProviderFailure.NetworkFailure) healthTracker.recordFailure(PROVIDER_ID)
+            throw failure
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.whiplash.music.ui.theme.appBackground
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +100,8 @@ fun SearchScreen(
     selectedTab: SearchResultTab = SearchResultTab.SONGS,
     onSelectedTabChange: (SearchResultTab) -> Unit = {},
     onOpenGenre: (com.whiplash.music.domain.model.ExploreGenre) -> Unit = {},
+    /** Changed (above 0) to put the cursor in the search box, e.g. from the Search shortcut. */
+    focusKey: Int = 0,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as WhiplashApplication
@@ -112,7 +116,7 @@ fun SearchScreen(
     // Same activity-scoped instance ExploreSection uses. Only created while
     // Explore is on, since creating it starts loading.
     val exploreViewModel: com.whiplash.music.ui.explore.ExploreViewModel? = if (exploreEnabled) {
-        viewModel(factory = com.whiplash.music.ui.explore.ExploreViewModelFactory(app.youtubeSearchRepository))
+        viewModel(factory = com.whiplash.music.ui.explore.ExploreViewModelFactory(app.youtubeSearchRepository, app.exploreFeedRepository))
     } else null
     val exploreRefreshing = (exploreViewModel?.isRefreshing?.collectAsState()?.value ?: false) || trendingRefreshing
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -122,6 +126,9 @@ fun SearchScreen(
     // destructive actions need a confirmation step) rather than wiping the
     // whole list on a single accidental tap.
     var showClearSearchHistoryConfirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // As in YouTube Music: tapping the empty search box swaps Explore for
+    // your recent searches until you search or leave the box.
+    var searchFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     // Tapping any result to act on it (play a song, open an album/artist)
     // should close the keyboard automatically — leaving it open after the
@@ -146,16 +153,29 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
+        val searchFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.compose.runtime.LaunchedEffect(focusKey) {
+            if (focusKey > 0) {
+                // The tab may still be coming in; give the field a frame to attach.
+                kotlinx.coroutines.delay(150)
+                runCatching { searchFocus.requestFocus() }
+                keyboardController?.show()
+            }
+        }
         GlassSearchField(
             query = state.query,
+            focusRequester = searchFocus,
             onQueryChange = viewModel::onQueryChanged,
             placeholder = "Search songs, artists...",
             onSearchAction = {
                 dismissKeyboard()
                 viewModel.submitSearch(state.query)
             },
+            onFocusChange = { searchFocused = it },
             modifier = Modifier.fillMaxWidth(),
         )
+        // Back leaves the search box (and its history) before leaving Search.
+        androidx.activity.compose.BackHandler(enabled = searchFocused && state.query.isBlank()) { dismissKeyboard() }
 
         androidx.compose.foundation.layout.Spacer(Modifier.padding(top = GlassTokens.spaceMd))
 
@@ -170,7 +190,9 @@ fun SearchScreen(
                 },
                 onRemoveRecentSearch = viewModel::removeRecentSearch,
                 onClearRecentSearches = { showClearSearchHistoryConfirm = true },
+                onFillRecentSearch = { q -> viewModel.onQueryChanged("$q ") },
                 exploreEnabled = exploreEnabled,
+                showHistory = searchFocused,
                 exploreRefreshing = exploreRefreshing,
                 onRefreshExplore = {
                     exploreViewModel?.refresh()
@@ -182,9 +204,18 @@ fun SearchScreen(
                     com.whiplash.music.ui.explore.ExploreSection(
                         onOpenCollection = onOpenAlbum,
                         onOpenGenre = onOpenGenre,
-                        onPlayTrack = { track -> (track as? PlayableItem.YoutubeTrack)?.let(onPlayTrack) },
+                        onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
+                        onOpenArtist = { artist -> dismissKeyboard(); onOpenArtist(artist) },
+                        // Shown only when YouTube Music's Top artists couldn't be read.
+                        fallbackArtists = {
+                            TrendingArtistsShelf(
+                                artists = trendingArtistResults,
+                                fallbackNames = trendingArtists,
+                                onOpenArtist = { artist -> dismissKeyboard(); onOpenArtist(artist) },
+                                onSearchName = { name -> dismissKeyboard(); viewModel.submitSearch(name) },
+                            )
+                        },
                     )
-                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = GlassTokens.spaceLg))
                 }),
             )
             // YouTube Music/Spotify-style: typing alone only ever narrows
@@ -209,13 +240,22 @@ fun SearchScreen(
             !state.hasSearched -> ModernSuggestions(
                 query = state.query,
                 suggestions = state.suggestions,
+                items = state.suggestionItems,
                 onSuggestionTap = { suggestion ->
                     dismissKeyboard()
                     viewModel.onSuggestionTapped(suggestion)
                 },
                 onFill = { suggestion -> viewModel.onQueryChanged("$suggestion ") },
+                onPlaySong = { track -> dismissKeyboard(); viewModel.recordQuery(state.query); onPlayTrack(track) },
+                onOpenArtist = { artist -> dismissKeyboard(); viewModel.recordQuery(state.query); onOpenArtist(artist) },
+                onOpenCollection = { c -> dismissKeyboard(); viewModel.recordQuery(state.query); onOpenAlbum(c) },
             )
-            state.results.isEmpty() && state.errorMessage != null -> ErrorState(state.errorMessage!!, onRetry = viewModel::retry)
+            // Songs failed and nothing else came back: one error for the whole
+            // search. If albums, playlists or artists did load, their tabs show
+            // and the Songs tab carries the error.
+            state.results.isEmpty() && state.errorMessage != null &&
+                state.albums.isEmpty() && state.playlists.isEmpty() && state.artists.isEmpty() ->
+                ErrorState(state.errorMessage!!, onRetry = viewModel::retry)
             // Only claim "no results" when every category genuinely came back
             // empty. If a category actually *failed*, fall through to the tab
             // rows so its own retryable error state can be shown instead of a
@@ -249,7 +289,9 @@ fun SearchScreen(
                     label = "searchResultTabContent",
                 ) { tab ->
                     when (tab) {
-                        SearchResultTab.SONGS -> ModernSongsTab(
+                        SearchResultTab.SONGS -> if (state.results.isEmpty() && state.errorMessage != null) {
+                            ErrorState(state.errorMessage!!, onRetry = viewModel::retry)
+                        } else ModernSongsTab(
                             results = state.results,
                             isRefreshing = state.isSearching,
                             onPlayTrack = handlePlayTrack,
@@ -321,19 +363,23 @@ private fun IdleState(
     onSuggestionTap: (String) -> Unit,
     onRemoveRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
+    onFillRecentSearch: ((String) -> Unit)? = null,
     exploreEnabled: Boolean = false,
+    /** The search box has the cursor: with Explore on, show recent searches instead. */
+    showHistory: Boolean = false,
     exploreRefreshing: Boolean = false,
     onRefreshExplore: () -> Unit = {},
     trendingArtistResults: List<YoutubeArtistResult> = emptyList(),
     onOpenArtist: (YoutubeArtistResult) -> Unit = {},
     explore: @Composable () -> Unit = {},
 ) {
-    // With Explore on, it takes the top of the screen and recent searches
-    // move into a sheet behind a history button. With it off, the screen is
+    // With Explore on, Explore fills the screen and recent searches show
+    // while the search box has the cursor. With it off, the screen is
     // exactly the original: recent searches, then trending artists.
-    var showHistorySheet by remember { mutableStateOf(false) }
     // With Explore on, pulling the screen down refreshes it (same spinner
     // as Home, held until the reload really finishes). Off, no pull at all.
+    // Explore stays composed (and keeps its place) under the history list.
+    Box(Modifier.fillMaxSize()) {
     val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     PullToRefreshIf(
         active = exploreEnabled,
@@ -345,48 +391,11 @@ private fun IdleState(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = GlassTokens.spaceLg, bottom = GlassTokens.miniPlayerReservedHeight),
+            // Explore's first shelf brings its own space above it.
+            .padding(top = if (exploreEnabled) 0.dp else GlassTokens.spaceLg, bottom = GlassTokens.miniPlayerReservedHeight),
     ) {
-        if (exploreEnabled) {
-            androidx.compose.foundation.layout.Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = GlassTokens.spaceSm),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Explore",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = WhiplashColors.textPrimary,
-                )
-                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Spinner while a refresh runs, and disabled so taps can't stack reloads.
-                    PlainIconButton(
-                        contentDescription = if (exploreRefreshing) "Refreshing Explore" else "Refresh Explore",
-                        onClick = onRefreshExplore,
-                        size = 48.dp,
-                        enabled = !exploreRefreshing,
-                    ) {
-                        if (exploreRefreshing) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                color = WhiplashColors.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = WhiplashColors.textSecondary)
-                        }
-                    }
-                    PlainIconButton(
-                        contentDescription = "Search history",
-                        onClick = { showHistorySheet = true },
-                        size = 48.dp,
-                    ) {
-                        Icon(Icons.Filled.History, contentDescription = null, tint = WhiplashColors.textSecondary)
-                    }
-                }
-            }
-        } else {
-            RecentSearchesList(recentSearches, onSuggestionTap, onRemoveRecentSearch, onClearRecentSearches)
+        if (!exploreEnabled) {
+            RecentSearchesList(recentSearches, onSuggestionTap, onRemoveRecentSearch, onClearRecentSearches, onFillRecentSearch)
         }
 
         // 4.3 Explore: new releases, charts, moods & genres. With Explore
@@ -394,17 +403,10 @@ private fun IdleState(
         // exactly what it was before Explore existed.
         explore()
 
-        // With Explore on, trending artists are a shelf of round artist
-        // photos like the rest of Explore (tap opens the artist page). Off,
+        // With Explore on, artists are part of Explore (YouTube Music's Top
+        // artists, or the trending artists when those can't be read). Off,
         // it's the original plain list of names.
-        if (exploreEnabled) {
-            TrendingArtistsShelf(
-                artists = trendingArtistResults,
-                fallbackNames = trendingArtists,
-                onOpenArtist = onOpenArtist,
-                onSearchName = onSuggestionTap,
-            )
-        } else
+        if (!exploreEnabled)
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "Trending artists",
@@ -446,44 +448,42 @@ private fun IdleState(
         }
     }
     }
-
-    if (showHistorySheet) {
-        com.whiplash.music.ui.theme.GlassSheet(onDismissRequest = { showHistorySheet = false }) {
+    if (exploreEnabled && showHistory) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .appBackground()
+                .verticalScroll(rememberScrollState())
+                .padding(top = GlassTokens.spaceSm, bottom = GlassTokens.miniPlayerReservedHeight),
+        ) {
             if (recentSearches.isEmpty()) {
                 Text(
                     text = "No recent searches",
                     style = MaterialTheme.typography.bodyMedium,
                     color = WhiplashColors.textSecondary,
-                    modifier = Modifier.padding(vertical = GlassTokens.spaceLg),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = GlassTokens.spaceLg),
                 )
             } else {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    RecentSearchesList(
-                        recentSearches = recentSearches,
-                        onSuggestionTap = { q -> showHistorySheet = false; onSuggestionTap(q) },
-                        onRemoveRecentSearch = onRemoveRecentSearch,
-                        onClearRecentSearches = { showHistorySheet = false; onClearRecentSearches() },
-                    )
-                }
+                RecentSearchesList(recentSearches, onSuggestionTap, onRemoveRecentSearch, onClearRecentSearches, onFillRecentSearch)
             }
         }
     }
+    }
 }
 
-/** Explore-style "Trending artists" shelf: round photos with names, sideways scrolling. */
+/** Explore-style artist shelf: a Home-style title, then round photos with names, sideways scrolling. */
 @Composable
-private fun TrendingArtistsShelf(
+internal fun TrendingArtistsShelf(
     artists: List<YoutubeArtistResult>,
     fallbackNames: List<String>,
     onOpenArtist: (YoutubeArtistResult) -> Unit,
     onSearchName: (String) -> Unit,
+    title: String = "Trending artists",
 ) {
+    if (artists.isEmpty() && fallbackNames.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
-        Text(
-            text = "Trending artists",
-            style = MaterialTheme.typography.titleMedium,
-            color = WhiplashColors.textPrimary,
-        )
+        com.whiplash.music.ui.home.HomeSectionTitle(title = title)
         androidx.compose.foundation.lazy.LazyRow(
             horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceMd),
         ) {
@@ -553,6 +553,8 @@ private fun RecentSearchesList(
     onSuggestionTap: (String) -> Unit,
     onRemoveRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
+    /** Puts a past search back in the box to edit (the ↖ arrow); null hides it. */
+    onFill: ((String) -> Unit)? = null,
 ) {
     Column {
         if (recentSearches.isNotEmpty()) {
@@ -597,6 +599,20 @@ private fun RecentSearchesList(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = GlassTokens.spaceMd).weight(1f),
                         )
+                        if (onFill != null) {
+                            PlainIconButton(
+                                contentDescription = "Edit '$query'",
+                                onClick = { onFill(query) },
+                                size = 40.dp,
+                            ) {
+                                Icon(
+                                    Icons.Filled.NorthWest,
+                                    contentDescription = null,
+                                    tint = WhiplashColors.textTertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         PlainIconButton(
                             contentDescription = "Remove '$query' from recent searches",
                             onClick = { onRemoveRecentSearch(query) },

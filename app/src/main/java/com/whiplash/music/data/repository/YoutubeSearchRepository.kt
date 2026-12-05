@@ -28,6 +28,8 @@ class YoutubeSearchRepository(
     private val searchProvider: YoutubeSearchProvider,
     private val searchCacheDao: SearchCacheDao,
     private val searchHistoryDao: SearchHistoryDao,
+    /** YouTube Music's own suggestions, with songs and artists (null in tests). */
+    private val musicSuggestions: (suspend (String) -> com.whiplash.music.domain.model.SearchSuggestions)? = null,
 ) {
 
     /** Most recently submitted search queries, newest first. */
@@ -142,6 +144,33 @@ class YoutubeSearchRepository(
      * of it).
      */
     suspend fun getSuggestions(query: String): List<String> = searchProvider.getSuggestions(query)
+
+    /**
+     * YouTube Music's suggestions for [query]: phrases plus songs, artists
+     * and playlists with covers. Falls back to YouTube's plain phrases when
+     * YouTube Music can't be read; a failure of both gives none.
+     */
+    suspend fun getRichSuggestions(query: String): com.whiplash.music.domain.model.SearchSuggestions {
+        val rich = musicSuggestions?.let { fetch ->
+            try {
+                fetch(query)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Search", "YouTube Music suggestions failed", e)
+                null
+            }
+        }
+        if (rich != null && (rich.queries.isNotEmpty() || rich.items.isNotEmpty())) return rich
+        val plain = try {
+            getSuggestions(query)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        return com.whiplash.music.domain.model.SearchSuggestions(queries = plain)
+    }
 
     /** Imports a YouTube/YouTube Music playlist by URL (see [YoutubeSearchProvider.importPlaylist]) — not cached, a one-shot action rather than a repeatable search. */
     suspend fun importPlaylist(url: String): com.whiplash.music.playback.provider.newpipe.ImportedPlaylist =

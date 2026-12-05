@@ -111,6 +111,7 @@ import com.whiplash.music.ui.theme.GlassTokens
 import com.whiplash.music.ui.theme.PlainIconButton
 import com.whiplash.music.ui.theme.WhiplashColors
 import com.whiplash.music.ui.theme.tintForName
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /*
@@ -546,7 +547,15 @@ private fun CollectionSelectionChrome(selection: com.whiplash.music.ui.common.It
                 com.whiplash.music.ui.common.UiActionScope.scope.launch {
                     val store = com.whiplash.music.data.repository.SavedCollectionStore.get(app)
                     var saved = 0
+                    var already = 0
+                    val existing = app.libraryRepository.observePlaylists().first()
                     for (c in targets) {
+                        // Saved before and still there: not saved a second time.
+                        val prior = store.saved.value[c.url]
+                        if (prior != null && existing.any { it.id == prior.playlistId && it.name == prior.name }) {
+                            already++
+                            continue
+                        }
                         val list = loadCollectionTracks(app, c.url) ?: continue
                         val name = c.title.ifBlank { "Saved ${if (c.isAlbum) "album" else "playlist"}" }
                         val id = app.libraryRepository.createPlaylist(name)
@@ -555,9 +564,10 @@ private fun CollectionSelectionChrome(selection: com.whiplash.music.ui.common.It
                         saved++
                     }
                     ToastController.show(
-                        when (saved) {
-                            0 -> "Couldn't load them. Check your connection"
-                            1 -> "Saved 1 to Playlists"
+                        when {
+                            saved == 0 && already > 0 -> "Already in Playlists"
+                            saved == 0 -> "Couldn't load them. Check your connection"
+                            saved == 1 -> "Saved 1 to Playlists"
                             else -> "Saved $saved to Playlists"
                         },
                     )
@@ -613,11 +623,19 @@ internal fun CollectionMenuSheet(
     val kind = if (collection.isAlbum) "album" else "playlist"
     val url = collection.url
 
+    // Bumped by Retry after the songs couldn't be loaded (offline).
+    var reload by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var loadFailed by remember(url) { mutableStateOf(false) }
     val tracks by androidx.compose.runtime.produceState<List<PlayableItem.YoutubeTrack>?>(
         initialValue = synchronized(collectionTrackCache) { collectionTrackCache[url] },
         url,
+        reload,
     ) {
-        if (value == null) value = loadCollectionTracks(app, url)
+        if (value == null) {
+            loadFailed = false
+            value = loadCollectionTracks(app, url)
+            loadFailed = value == null
+        }
     }
 
     // Saved-to-Playlists state: the stored mapping, and only while that
@@ -634,16 +652,21 @@ internal fun CollectionMenuSheet(
     val allFavorited = com.whiplash.music.ui.common.rememberAllFavorited(tracks)
     var favoriteDialog by remember { mutableStateOf<Boolean?>(null) } // true = add, false = remove
 
-    fun withTracks(close: Boolean = true, action: suspend (List<PlayableItem.YoutubeTrack>) -> Unit) {
+    fun withTracks(close: Boolean = true, onDone: () -> Unit = {}, action: suspend (List<PlayableItem.YoutubeTrack>) -> Unit) {
         if (close) onDismiss()
         val ready = tracks
         if (ready == null) ToastController.show("Loading ${collection.title}…")
         com.whiplash.music.ui.common.UiActionScope.scope.launch {
-            val list = ready ?: loadCollectionTracks(app, url)
-            if (list.isNullOrEmpty()) {
-                ToastController.show("Couldn't load ${collection.title}")
-            } else {
-                runCatching { action(list) }.onFailure { ToastController.show("Something went wrong with ${collection.title}") }
+            try {
+                val list = ready ?: loadCollectionTracks(app, url)
+                if (list.isNullOrEmpty()) {
+                    ToastController.show("Couldn't load ${collection.title}")
+                } else {
+                    com.whiplash.music.domain.util.runCatchingCancellable { action(list) }
+                        .onFailure { ToastController.show("Something went wrong with ${collection.title}") }
+                }
+            } finally {
+                onDone()
             }
         }
     }
@@ -675,18 +698,10 @@ internal fun CollectionMenuSheet(
                 withTracks { app.playbackController.playQueue(it.shuffled(), 0) }
             }
             SheetAction(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") {
-                withTracks { list ->
-                    // Each insert goes straight after the current song, so
-                    // adding in reverse keeps the album's own order.
-                    list.asReversed().forEach { app.playbackController.playNext(it) }
-                    ToastController.show("${list.size} songs will play next")
-                }
+                withTracks { list -> app.playbackController.playAllNext(list) }
             }
             SheetAction(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
-                withTracks { list ->
-                    list.forEach { app.playbackController.addToQueue(it) }
-                    ToastController.show("Added ${list.size} songs to queue")
-                }
+                withTracks { list -> app.playbackController.addAllToQueue(list) }
             }
 
             if (allFavorited == true) {
@@ -700,21 +715,21 @@ internal fun CollectionMenuSheet(
             } else {
                 SheetAction(Icons.AutoMirrored.Filled.PlaylistAdd, if (saving) "Saving to Playlists…" else "Save to Playlists", enabled = !saving) {
                     saving = true
-                    withTracks(close = false) { list ->
-                        try {
-                            val name = collection.title.ifBlank { "Saved $kind" }
-                            val id = app.libraryRepository.createPlaylist(name)
-                            app.libraryRepository.addAllToPlaylist(id, list)
-                            store.put(url, id, name)
-                            ToastController.show("Saved \"$name\" to Playlists (${list.size} songs)")
-                        } finally {
-                            saving = false
-                        }
+                    // Reset however it ends, including songs that couldn't load.
+                    withTracks(close = false, onDone = { saving = false }) { list ->
+                        val name = collection.title.ifBlank { "Saved $kind" }
+                        val id = app.libraryRepository.createPlaylist(name)
+                        app.libraryRepository.addAllToPlaylist(id, list)
+                        store.put(url, id, name)
+                        ToastController.show("Saved \"$name\" to Playlists (${list.size} songs)")
                     }
                 }
             }
 
             when {
+                download == null && loadFailed -> SheetAction(Icons.Filled.Download, "Download", subtitle = "Couldn't load the songs · tap to retry") {
+                    reload++
+                }
                 download == null -> SheetAction(Icons.Filled.Download, "Download", enabled = false, trailing = {
                     CircularProgressIndicator(color = WhiplashColors.textSecondary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 }) {}
@@ -990,20 +1005,27 @@ internal fun ModernArtistGrid(
 // ---------------------------------------------------------------- suggestions
 
 /**
- * Live suggestions while typing. The part already typed stays soft and the
- * rest is bold, so the difference between suggestions is easy to see. The
- * arrow on the right copies a suggestion into the box to keep typing,
- * without searching.
+ * Live suggestions while typing, as in YouTube Music: search phrases first
+ * (the part already typed stays soft and the rest is bold; the arrow copies
+ * one into the box to keep typing), then songs, artists and playlists with
+ * their covers. A song plays when tapped and has a menu on long-press.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ModernSuggestions(
     query: String,
     suggestions: List<String>,
     onSuggestionTap: (String) -> Unit,
     onFill: (String) -> Unit,
+    items: List<com.whiplash.music.domain.model.SuggestionItem> = emptyList(),
+    onPlaySong: (PlayableItem.YoutubeTrack) -> Unit = {},
+    onOpenArtist: (YoutubeArtistResult) -> Unit = {},
+    onOpenCollection: (YoutubePlaylistResult) -> Unit = {},
 ) {
-    if (suggestions.isEmpty()) return
+    if (suggestions.isEmpty() && items.isEmpty()) return
     val typed = query.trim()
+    val haptic = LocalHapticFeedback.current
+    var menuFor by remember { mutableStateOf<PlayableItem?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         suggestions.forEach { suggestion ->
             Row(
@@ -1039,7 +1061,100 @@ internal fun ModernSuggestions(
                 }
             }
         }
+        if (items.isNotEmpty()) {
+            if (suggestions.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .padding(vertical = GlassTokens.spaceSm)
+                        .fillMaxWidth()
+                        .height(0.75.dp)
+                        .background(WhiplashColors.textPrimary.copy(alpha = 0.08f)),
+                )
+            }
+            items.forEach { item ->
+                when (item) {
+                    is com.whiplash.music.domain.model.SuggestionItem.Song -> SuggestionRow(
+                        art = item.track.artworkUri,
+                        round = false,
+                        title = item.track.title,
+                        subtitle = listOf("Song", item.track.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                        clickLabel = "Play ${item.track.title}",
+                        onClick = { onPlaySong(item.track) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuFor = item.track
+                        },
+                    )
+                    is com.whiplash.music.domain.model.SuggestionItem.Artist -> SuggestionRow(
+                        art = item.artist.artworkUrl,
+                        round = true,
+                        title = item.artist.name,
+                        subtitle = "Artist",
+                        clickLabel = "Open ${item.artist.name}",
+                        onClick = { onOpenArtist(item.artist) },
+                    )
+                    is com.whiplash.music.domain.model.SuggestionItem.Collection -> SuggestionRow(
+                        art = item.collection.artworkUrl,
+                        round = false,
+                        title = item.collection.title,
+                        subtitle = item.collection.subtitle ?: "Playlist",
+                        clickLabel = "Open ${item.collection.title}",
+                        onClick = { onOpenCollection(item.collection) },
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(GlassTokens.miniPlayerReservedHeight))
+    }
+    com.whiplash.music.ui.player.SongMenuSheet(menuFor, onDismiss = { menuFor = null })
+}
+
+/** One song, artist or playlist in the suggestions: cover, title, then what it is. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SuggestionRow(
+    art: String?,
+    round: Boolean,
+    title: String,
+    subtitle: String,
+    clickLabel: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClickLabel = clickLabel,
+                onClick = onClick,
+                onLongClickLabel = if (onLongClick != null) "More options" else null,
+                onLongClick = onLongClick,
+            )
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(
+            url = artworkAtSize(art, 120),
+            modifier = Modifier.size(48.dp),
+            shape = if (round) CircleShape else RoundedCornerShape(8.dp),
+        )
+        Column(Modifier.padding(start = GlassTokens.spaceMd).weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = WhiplashColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = WhiplashColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

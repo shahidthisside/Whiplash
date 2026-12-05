@@ -19,6 +19,8 @@ data class YoutubePlaylistResult(
     val artworkUrl: String?,
     val trackCount: Long?,
     val isAlbum: Boolean,
+    /** A ready-made line for under the card ("Single · Arijit Singh"), when the source gives one. */
+    val subtitle: String? = null,
 )
 
 // Original work of Shahid Ansari (-SA). Not licensed for reuse.

@@ -114,7 +114,7 @@ object InnerTubeParser {
         )
     }
 
-    private fun listTrack(r: JSONObject): InnerTubeTrack? {
+    internal fun listTrack(r: JSONObject): InnerTubeTrack? {
         val columns = r.optJSONArray("flexColumns").objects().map {
             it.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text") ?: JSONObject()
         }
@@ -156,7 +156,7 @@ object InnerTubeParser {
     }
 
     /** The largest thumbnail; YT Music's square covers are resized up from their 60/120px defaults. */
-    private fun artwork(thumbnail: JSONObject?): String? {
+    internal fun artwork(thumbnail: JSONObject?): String? {
         val url = thumbnail?.optJSONArray("thumbnails").objects().lastOrNull()?.optString("url")?.ifEmpty { null } ?: return null
         return url.replace(SIZE_RX, "=w544-h544")
     }
@@ -164,20 +164,20 @@ object InnerTubeParser {
     private fun JSONObject?.videoType(): String? =
         this?.optJSONObject("watchEndpointMusicSupportedConfigs")?.optJSONObject("watchEndpointMusicConfig")?.optString("musicVideoType")
 
-    private fun pageType(run: JSONObject): String? =
+    internal fun pageType(run: JSONObject): String? =
         run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
             ?.optJSONObject("browseEndpointContextSupportedConfigs")?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType")
 
-    private fun JSONObject?.text(): String {
+    internal fun JSONObject?.text(): String {
         if (this == null) return ""
         optString("simpleText").takeIf { it.isNotEmpty() }?.let { return it }
         return optJSONArray("runs").objects().joinToString("") { it.optString("text") }
     }
 
-    private fun JSONArray?.objects(): List<JSONObject> =
+    internal fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-    private fun findFirst(node: Any?, key: String): JSONObject? {
+    internal fun findFirst(node: Any?, key: String): JSONObject? {
         when (node) {
             is JSONObject -> {
                 node.optJSONObject(key)?.let { return it }
@@ -194,7 +194,7 @@ object InnerTubeParser {
         return out.firstOrNull()
     }
 
-    private fun collect(node: Any?, key: String, out: MutableList<JSONObject>) {
+    internal fun collect(node: Any?, key: String, out: MutableList<JSONObject>) {
         when (node) {
             is JSONObject -> for (k in node.keys()) {
                 val v = node.opt(k)
@@ -204,7 +204,7 @@ object InnerTubeParser {
         }
     }
 
-    private fun collectStrings(node: Any?, key: String, out: MutableList<String>) {
+    internal fun collectStrings(node: Any?, key: String, out: MutableList<String>) {
         when (node) {
             is JSONObject -> for (k in node.keys()) {
                 val v = node.opt(k)

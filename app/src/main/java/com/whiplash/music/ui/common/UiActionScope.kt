@@ -14,5 +14,11 @@ import kotlinx.coroutines.SupervisorJob
  * dropped these actions.
  */
 internal object UiActionScope {
-    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // A failed save or delete (disk full, say) says so instead of closing the app.
+    private val onError = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("UiActionScope", "Action failed", e)
+        ToastController.show("Something went wrong. Try again")
+    }
+
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + onError)
 }

@@ -41,6 +41,12 @@ class InnerTubeClient(
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val relatedIds = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Kept small: it's a shortcut, and a long session meets thousands of songs. */
+    private fun rememberRelated(videoId: String, browseId: String) {
+        if (relatedIds.size >= MAX_RELATED_IDS) relatedIds.clear()
+        relatedIds[videoId] = browseId
+    }
+
     /** One page of the song radio for [seedId]; [cursor] is the previous page's `next`. */
     suspend fun radio(seedId: String, cursor: InnerTubeCursor?): InnerTubePage {
         val body = JSONObject()
@@ -50,7 +56,7 @@ class InnerTubeClient(
         if (cursor == null) body.put("videoId", seedId) else body.put("continuation", cursor.token)
         val json = post("next", body)
         val page = InnerTubeParser.radioPage(json)
-        if (cursor == null) InnerTubeParser.relatedBrowseId(json)?.let { relatedIds[seedId] = it }
+        if (cursor == null) InnerTubeParser.relatedBrowseId(json)?.let { rememberRelated(seedId, it) }
         return page
     }
 
@@ -58,7 +64,7 @@ class InnerTubeClient(
     suspend fun related(videoId: String): InnerTubeRelated {
         val browseId = relatedIds[videoId]
             ?: InnerTubeParser.relatedBrowseId(post("next", JSONObject().put("videoId", videoId).put("isAudioOnly", true)))
-                ?.also { relatedIds[videoId] = it }
+                ?.also { rememberRelated(videoId, it) }
             ?: return InnerTubeRelated(emptyList(), emptyList())
         return InnerTubeParser.related(post("browse", JSONObject().put("browseId", browseId)))
     }
@@ -70,6 +76,25 @@ class InnerTubeClient(
     /** YouTube Music's Videos search for [query]; same rows as [searchSongs], with each upload's kind. */
     suspend fun searchVideos(query: String): List<InnerTubeTrack> =
         InnerTubeParser.songSearch(post("search", JSONObject().put("query", query).put("params", VIDEOS_PARAMS)))
+
+    /** What YouTube Music suggests while [input] is typed: phrases, songs, artists and playlists. */
+    suspend fun searchSuggestions(input: String): com.whiplash.music.domain.model.SearchSuggestions =
+        InnerTubeSuggestionParser.parse(post("music/get_search_suggestions", JSONObject().put("input", input)))
+
+    /** YouTube Music's Explore page: new albums & singles and the Trending songs. */
+    suspend fun explore(): InnerTubeExplore = InnerTubeExploreParser.explore(browse("FEmusic_explore"))
+
+    /** The chart playlists and top artists for the phone's country. */
+    suspend fun charts(): InnerTubeCharts = InnerTubeExploreParser.charts(browse("FEmusic_charts"))
+
+    suspend fun moodsAndGenres(): List<ExploreCategoryGroup> = InnerTubeExploreParser.moodsAndGenres(browse("FEmusic_moods_and_genres"))
+
+    /** A mood or genre page's playlist rows; [params] comes from [ExploreCategory.params]. */
+    suspend fun moodCategory(params: String): List<ExploreShelf> =
+        InnerTubeExploreParser.category(browse("FEmusic_moods_and_genres_category", params))
+
+    private suspend fun browse(browseId: String, params: String? = null): JSONObject =
+        post("browse", JSONObject().put("browseId", browseId).apply { params?.let { put("params", it) } })
 
     private suspend fun post(endpoint: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val version = version()
@@ -142,6 +167,7 @@ class InnerTubeClient(
     private fun region(): String = Locale.getDefault().country.takeIf { it.length == 2 } ?: "US"
 
     private companion object {
+        const val MAX_RELATED_IDS = 500
         /** After a failed page read, how long to use the stand-in before trying again. */
         const val SCRAPE_RETRY_MS = 60_000L
         const val ORIGIN = "https://music.youtube.com"

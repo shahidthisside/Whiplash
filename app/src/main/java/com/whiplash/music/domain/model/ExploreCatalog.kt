@@ -19,6 +19,10 @@ data class ExploreGenre(
     val songQuery: String,
     /** Index into the UI's tile palette. */
     val colorIndex: Int,
+    /** YouTube Music's own page for this mood or genre, when it came from there. */
+    val browseParams: String? = null,
+    /** YouTube Music's colour for it (ARGB), shown as the tile's stripe. */
+    val stripeColor: Long? = null,
 )
 
 // Original work of Shahid Ansari (-SA). Not licensed for reuse.
@@ -53,8 +57,33 @@ private fun genre(id: String, title: String, colorIndex: Int) = ExploreGenre(
     colorIndex = colorIndex,
 )
 
-fun exploreGenre(id: String): ExploreGenre? = EXPLORE_GENRES.firstOrNull { it.id == id }
+fun exploreGenre(id: String): ExploreGenre? =
+    if (id.startsWith(REMOTE_PREFIX)) decodeRemoteGenre(id) else EXPLORE_GENRES.firstOrNull { it.id == id }
 
-/** Explore's two fixed shelves (albums, then chart playlists). */
+/**
+ * A mood or genre from YouTube Music's own list. Everything needed to open
+ * its page is kept in the id, so a page left open survives the app being
+ * recreated without the list having to load first.
+ */
+fun remoteExploreGenre(title: String, params: String, color: Long): ExploreGenre = ExploreGenre(
+    id = listOf(REMOTE_PREFIX.trimEnd(SEP), params, color.toString(), title).joinToString(SEP.toString()),
+    title = title,
+    playlistQuery = "$title playlist",
+    songQuery = "$title songs",
+    colorIndex = Math.floorMod(title.hashCode(), 12),
+    browseParams = params,
+    stripeColor = color,
+)
+
+private fun decodeRemoteGenre(id: String): ExploreGenre? {
+    val parts = id.split(SEP, limit = 4)
+    if (parts.size != 4 || parts[1].isEmpty() || parts[3].isEmpty()) return null
+    return remoteExploreGenre(parts[3], parts[1], parts[2].toLongOrNull() ?: 0L)
+}
+
+private const val SEP = '\u001F'
+private const val REMOTE_PREFIX = "ytm\u001F"
+
+/** Explore's two fixed shelves (albums, then chart playlists), used when YouTube Music's own pages can't be read. */
 val EXPLORE_NEW_RELEASES = ShelfSpec(ShelfKind.ALBUMS, "New releases", "new album 2026")
 val EXPLORE_CHARTS = ShelfSpec(ShelfKind.PLAYLISTS, "Charts", "top 100 songs chart 2026")

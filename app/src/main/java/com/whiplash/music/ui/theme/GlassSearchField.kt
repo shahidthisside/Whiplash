@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
@@ -73,10 +74,14 @@ fun GlassSearchField(
     onSearchAction: () -> Unit = {},
     /** Lets a caller move the cursor into the field (e.g. from a search button elsewhere). */
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    /** Told when the cursor enters or leaves the field. */
+    onFocusChange: (Boolean) -> Unit = {},
 ) {
     val shape = RoundedCornerShape(WhiplashRadius.pill)
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    val focusChanged by androidx.compose.runtime.rememberUpdatedState(onFocusChange)
+    androidx.compose.runtime.LaunchedEffect(focused) { focusChanged(focused) }
     val haptic = LocalHapticFeedback.current
 
     val fill = WhiplashColors.tone(0.08f)
@@ -116,9 +121,18 @@ fun GlassSearchField(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // Kept as a TextFieldValue so text set from outside (the ↖ arrow on a
+            // recent search, a suggestion) puts the cursor at the end, not the start.
+            var field by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(query, androidx.compose.ui.text.TextRange(query.length))) }
+            if (field.text != query) {
+                field = androidx.compose.ui.text.input.TextFieldValue(query, androidx.compose.ui.text.TextRange(query.length))
+            }
             BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
+                value = field,
+                onValueChange = { v ->
+                    field = v
+                    if (v.text != query) onQueryChange(v.text)
+                },
                 textStyle = LocalTextStyle.current.copy(
                     color = WhiplashColors.textPrimary,
                     fontSize = WhiplashTypography.bodyLarge.fontSize,
