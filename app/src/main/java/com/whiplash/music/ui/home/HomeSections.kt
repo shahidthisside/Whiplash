@@ -83,6 +83,8 @@ import com.whiplash.music.ui.theme.GlassArtworkThumbnail
 import com.whiplash.music.ui.theme.GlassTokens
 import com.whiplash.music.ui.theme.PlainIconButton
 import com.whiplash.music.ui.theme.ShimmerBox
+import com.whiplash.music.ui.theme.glassShadow
+import com.whiplash.music.ui.theme.liquidGlass
 import com.whiplash.music.ui.theme.WhiplashColors
 import com.whiplash.music.ui.theme.WhiplashRadius
 
@@ -105,7 +107,7 @@ private fun moodIcon(label: String): androidx.compose.ui.graphics.vector.ImageVe
     else -> Icons.Filled.MusicNote
 }
 
-/** Each mood tile's two colours, like the coloured genre tiles in Spotify's Browse. */
+/** Each mood's colours; the first tints its pill's icon. */
 private fun moodColors(label: String): Pair<Color, Color> = when (label) {
     "Energize" -> Color(0xFFFF8A00) to Color(0xFFE52E71)
     "Relax" -> Color(0xFF2BC0E4) to Color(0xFF1E7B9C)
@@ -183,8 +185,9 @@ internal fun HomeGreetingHeader(
 }
 
 /**
- * A slim gradient pill: a small white icon and the mood name. The picked one
- * gets a white outline and a tick; picking it again goes back to all of Home.
+ * A mood pill styled like the Play all button: a plain pill with the mood's
+ * icon in its own colour. The picked one fills with the text colour and gets
+ * a tick; picking it again goes back to all of Home.
  */
 @Composable
 private fun MoodTile(
@@ -195,12 +198,35 @@ private fun MoodTile(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(WhiplashRadius.pill)
+    val fill = if (selected) WhiplashColors.textPrimary else WhiplashColors.surfaceElevated
+    val ink = if (selected) WhiplashColors.background else WhiplashColors.textPrimary
+    // Liquid Glass: a real glass pill (lens, blur and rim) lifted off the page
+    // by a soft shadow, like the theme's other controls. The picked one is
+    // frosted with the text colour so it still stands out.
+    val glassSource = com.whiplash.music.ui.theme.LocalContentGlassBackdrop.current
+    val onGlass = glassSource != null && WhiplashColors.isGlass
     Row(
         modifier = Modifier
             .height(38.dp)
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(colors.first, colors.second)))
-            .then(if (selected) Modifier.border(2.dp, Color.White, shape) else Modifier)
+            .then(
+                if (onGlass) {
+                    Modifier
+                        .glassShadow(shape, elevation = 6.dp, strength = 0.18f)
+                        .clip(shape)
+                        .liquidGlass(
+                            shape = shape,
+                            fallback = fill,
+                            tint = if (selected) WhiplashColors.textPrimary else WhiplashColors.surfaceElevated,
+                            tintAlpha = if (selected) 0.85f else null,
+                            legibility = 0.3f,
+                            refractionHeight = 12.dp,
+                            refractionAmount = 16.dp,
+                            source = glassSource,
+                        )
+                } else {
+                    Modifier.clip(shape).background(fill)
+                },
+            )
             .clickable(role = Role.Button, onClickLabel = if (selected) "Show all of Home" else "Show $label", onClick = onClick)
             .semantics(mergeDescendants = true) { this.selected = selected }
             .padding(start = 12.dp, end = 14.dp),
@@ -209,7 +235,7 @@ private fun MoodTile(
         Icon(
             if (selected) Icons.Filled.Check else icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = if (selected) ink else colors.first,
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(6.dp))
@@ -217,7 +243,7 @@ private fun MoodTile(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = ink,
             maxLines = 1,
         )
     }
