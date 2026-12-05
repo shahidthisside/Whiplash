@@ -152,6 +152,13 @@ class WhiplashPlaybackService : MediaSessionService() {
             )
             .build()
 
+        // Playing again makes a "Tap to keep listening" notice out of date.
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) getSystemService(android.app.NotificationManager::class.java)?.cancel(RESUME_NOTIFICATION_ID)
+            }
+        })
+
         app.settingsRepository.audioCacheEnabled
             .onEach { audioCacheEnabled = it }
             .launchIn(serviceScope)
@@ -188,6 +195,16 @@ class WhiplashPlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setCallback(WhiplashSessionCallback(playbackController, serviceScope))
+            // Tapping the notification or the lock screen player opens the app.
+            .setSessionActivity(
+                android.app.PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, com.whiplash.music.MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             // Same cache Media3 uses by default, plus a generated cover for songs without one.
             .setBitmapLoader(
                 androidx.media3.session.CacheBitmapLoader(
@@ -200,6 +217,42 @@ class WhiplashPlaybackService : MediaSessionService() {
         // player is idle then), so a Play that restarted the service always
         // gets its notification in time; see PlaybackController.sessionResumeItem.
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
+
+        // Android 12+ can refuse to bring playback back to the foreground
+        // from the background (for example a song that started loading while
+        // the screen was off). Then a tap is needed: offer one.
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() = showTapToResume()
+        })
+    }
+
+    private fun showTapToResume() {
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) return
+            val manager = getSystemService(android.app.NotificationManager::class.java) ?: return
+            manager.createNotificationChannel(
+                android.app.NotificationChannel(RESUME_CHANNEL, "Resume playback", android.app.NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            val open = android.app.PendingIntent.getActivity(
+                this,
+                1,
+                Intent(this, com.whiplash.music.MainActivity::class.java)
+                    .setAction(com.whiplash.music.AppShortcut.RESUME.action)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val title = (application as WhiplashApplication).playbackController.state.value.currentItem?.title
+            val notification = androidx.core.app.NotificationCompat.Builder(this, RESUME_CHANNEL)
+                .setSmallIcon(com.whiplash.music.R.drawable.ic_widget_play)
+                .setContentTitle(title ?: "Whiplash")
+                .setContentText("Tap to keep listening")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(RESUME_NOTIFICATION_ID, notification)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -211,7 +264,10 @@ class WhiplashPlaybackService : MediaSessionService() {
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        // A song that is still loading has playWhenReady off (see PlaybackController.playIndex),
+        // so it counts as playing here.
+        val loading = (application as WhiplashApplication).playbackController.state.value.isResolvingStream
+        if (player == null || (!player.playWhenReady && !loading) || player.mediaItemCount == 0) {
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
@@ -225,5 +281,10 @@ class WhiplashPlaybackService : MediaSessionService() {
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    private companion object {
+        const val RESUME_CHANNEL = "resume_playback"
+        const val RESUME_NOTIFICATION_ID = 4107
     }
 }

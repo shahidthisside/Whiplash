@@ -39,6 +39,7 @@ import com.whiplash.music.ui.common.blockTouches
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +69,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -143,6 +145,10 @@ class MainActivity : ComponentActivity() {
         // Reopened from Recents: Android hands back the intent that first
         // started the task, so the shared song would play again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        AppShortcut.from(intent.action)?.let { shortcut ->
+            AppShortcut.pending.value = shortcut
+            return
+        }
         // Any app can send this; a malformed intent must never crash the launch.
         val text = runCatching {
             when (intent.action) {
@@ -476,6 +482,49 @@ private fun WhiplashApp(linksReady: Boolean = true) {
         }
     }
 
+    // Long-press shortcuts on the app icon (see MainActivity.handleLinkIntent).
+    // Bumped to move the cursor into Search's box.
+    var searchFocusKey by remember { mutableStateOf(0) }
+    val incomingShortcut by AppShortcut.pending.collectAsState()
+    // Clearing `pending` changes this effect's key and cancels it, so the
+    // suspending work runs in a scope that outlives the effect.
+    val shortcutScope = rememberCoroutineScope()
+    LaunchedEffect(incomingShortcut, linksReady) {
+        if (!linksReady) return@LaunchedEffect
+        val shortcut = incomingShortcut ?: return@LaunchedEffect
+        AppShortcut.pending.value = null
+        showReplay = false
+        historyTab = null
+        when (shortcut) {
+            AppShortcut.SEARCH -> {
+                isPlayerExpanded = false
+                selectedTab = AppTab.SEARCH
+                searchDetailStack = emptyList()
+                searchFocusKey++
+            }
+            AppShortcut.SHUFFLE_DOWNLOADS -> shortcutScope.launch {
+                val downloads = runCatching { app.libraryRepository.observeDownloads().first() }.getOrDefault(emptyList())
+                if (downloads.isEmpty()) {
+                    com.whiplash.music.ui.common.ToastController.show("No downloads yet")
+                    isPlayerExpanded = false
+                    selectedTab = AppTab.LOCAL
+                } else {
+                    app.playbackController.playQueue(downloads.shuffled(), 0)
+                    isPlayerExpanded = true
+                }
+            }
+            AppShortcut.RESUME -> shortcutScope.launch {
+                app.playbackController.awaitReady()
+                if (app.playbackController.state.value.currentItem == null) {
+                    com.whiplash.music.ui.common.ToastController.show("Nothing to resume yet")
+                } else {
+                    if (!app.playbackController.state.value.isPlaying) app.playbackController.play()
+                    isPlayerExpanded = true
+                }
+            }
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = {},
@@ -713,12 +762,16 @@ private fun WhiplashApp(linksReady: Boolean = true) {
     val playerArtworkLit by playerViewModel.playerArtworkColors.collectAsState()
     val playerHeroLit by playerViewModel.playerHeroArtwork.collectAsState()
     val playerDarkPalette = if (playerArtworkLit || playerHeroLit) darkOnlyPalette else null
+    // A cover page (album, artist, playlist) shows its cover under the status
+    // bar, so it gets white icons there whatever the theme.
+    val coverUnderStatusBar = com.whiplash.music.ui.theme.CoverStatusBar.wantsLightIcons && !isPlayerExpanded
     val lightSystemBars = WhiplashColors.isLight && (!isPlayerExpanded || playerDarkPalette == null) && !showReplay
+    val lightStatusBar = lightSystemBars && !coverUnderStatusBar
     val rootView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect {
         val window = (rootView.context as? android.app.Activity)?.window ?: return@SideEffect
         androidx.core.view.WindowCompat.getInsetsController(window, rootView).apply {
-            isAppearanceLightStatusBars = lightSystemBars
+            isAppearanceLightStatusBars = lightStatusBar
             isAppearanceLightNavigationBars = lightSystemBars
         }
     }
@@ -752,7 +805,9 @@ private fun WhiplashApp(linksReady: Boolean = true) {
               modifier = Modifier
                   .absolutePadding(
                       left = innerPadding.calculateLeftPadding(layoutDirection),
-                      top = innerPadding.calculateTopPadding(),
+                      // No top padding: the header pads itself below the status
+                      // bar, and cover pages draw their cover under it.
+                      top = 0.dp,
                       right = innerPadding.calculateRightPadding(layoutDirection),
                       // The flat tab bar sits at the bottom of this box and adds
                       // the navigation bar's height itself; padding for it here
@@ -765,11 +820,22 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                   .then(if (showReplay) Modifier.clearAndSetSemantics {} else Modifier),
           ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                com.whiplash.music.ui.theme.WhiplashAppHeader(
-                    title = if (selectedTab == AppTab.HOME) "Whiplash" else selectedTab.label,
-                )
-
+                val statusTop = innerPadding.calculateTopPadding()
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                // Header height including the status bar. Tab pages start under
+                // it; album, artist and playlist pages cover it.
+                var chromeTop by remember { mutableStateOf(statusTop + 60.dp) }
                 Box(modifier = Modifier.weight(1f)) {
+                    com.whiplash.music.ui.theme.WhiplashAppHeader(
+                        title = if (selectedTab == AppTab.HOME) "Whiplash" else selectedTab.label,
+                        modifier = Modifier
+                            .onSizeChanged { chromeTop = with(density) { it.height.toDp() } }
+                            .padding(top = statusTop),
+                    )
+                    val belowHeader = Modifier.padding(top = chromeTop)
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.whiplash.music.ui.theme.LocalStatusBarTop provides statusTop,
+                    ) {
                     // Tab-level crossfade (Home/Search/Library/Favorites/
                     // Playlists/Settings) — a plain fade rather than a
                     // directional slide, since bottom-nav tabs have no
@@ -821,7 +887,7 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                             if (reduceMotion) instantContentTransform() else detailNavTransform(forward)
                                         },
                                         label = "homeHistoryContent",
-                                        modifier = Modifier.then(
+                                        modifier = belowHeader.then(
                                             // Hidden from TalkBack while an album covers it.
                                             if (albumOpen) Modifier.clearAndSetSemantics {} else Modifier,
                                         ),
@@ -901,11 +967,12 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                 androidx.compose.runtime.SideEffect { searchFirstFrame.value = false }
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     Box(
-                                        modifier = Modifier
+                                        modifier = belowHeader
                                             .fillMaxSize()
                                             .then(if (searchDetailStack.isNotEmpty()) Modifier.clearAndSetSemantics {} else Modifier),
                                     ) {
                                         SearchScreen(
+                                            focusKey = searchFocusKey,
                                             onPlayTrack = { track -> app.playbackController.playNow(track) },
                                             onOpenAlbum = { album ->
                                                 searchDetailStack = searchDetailStack + SearchDestination.Album(album.url)
@@ -975,22 +1042,30 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                 label = "libraryHistoryContent",
                             ) { isHistory ->
                                 if (!isHistory) {
+                                    // Library pads its own pages below the header, so
+                                    // Downloads, Songs and album/artist pages can cover it.
                                     LocalLibraryScreen(
                                         onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
                                         onOpenHistory = { historyTab = AppTab.LOCAL },
                                         backEnabled = !isPlayerExpanded,
                                         resetKey = libraryResetKey,
+                                        topInset = chromeTop,
                                     )
                                 } else {
-                                    com.whiplash.music.ui.home.HistoryScreen(
-                                        onBack = { historyTab = null },
-                                        onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
-                                    )
+                                    Box(belowHeader) {
+                                        com.whiplash.music.ui.home.HistoryScreen(
+                                            onBack = { historyTab = null },
+                                            onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
+                                        )
+                                    }
                                 }
                             }
+                            // Liked songs draws its cover under the app header; it
+                            // starts below the header only while it's empty.
                             AppTab.FAVORITES -> FavoritesScreen(
                                 onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
                                 onBack = { selectedTab = AppTab.HOME },
+                                topInset = chromeTop,
                             )
                             AppTab.PLAYLISTS -> {
                                 // The playlist page slides over the list (see DetailOverlay):
@@ -1004,7 +1079,7 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                 androidx.compose.runtime.SideEffect { playlistsFirstFrame.value = false }
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     Box(
-                                        modifier = Modifier
+                                        modifier = belowHeader
                                             .fillMaxSize()
                                             .then(if (openPlaylist != null) Modifier.clearAndSetSemantics {} else Modifier),
                                     ) {
@@ -1025,7 +1100,7 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                                 onExitFinished = { if (openPlaylist == null) shownPlaylist = null },
                                             ) {
                                                 PlaylistDetailScreen(
-                                                    playlist = playlist,
+                                                    opened = playlist,
                                                     onBack = { openPlaylist = null },
                                                     onPlayQueue = { queue, index -> app.playbackController.playQueue(queue, index) },
                                                 )
@@ -1034,7 +1109,7 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                                     }
                                 }
                             }
-                            AppTab.SETTINGS -> SettingsScreen(resetKey = settingsResetKey, backEnabled = !isPlayerExpanded)
+                            AppTab.SETTINGS -> Box(belowHeader) { SettingsScreen(resetKey = settingsResetKey, backEnabled = !isPlayerExpanded) }
                         }
                     }
 
@@ -1070,6 +1145,7 @@ private fun WhiplashApp(linksReady: Boolean = true) {
                             )
                         }
                     }
+                }
                 }
                 if (!glass) bottomBar()
 
