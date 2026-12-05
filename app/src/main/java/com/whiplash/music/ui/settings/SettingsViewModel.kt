@@ -167,6 +167,13 @@ class SettingsViewModel(
     val homeShelvesEnabled: StateFlow<Boolean> = repository.homeShelvesEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
+    val homeGreetingEnabled: StateFlow<Boolean> = repository.homeGreetingEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setHomeGreetingEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setHomeGreetingEnabled(enabled) }
+    }
+
     fun setHomeShelvesEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setHomeShelvesEnabled(enabled) }
     }

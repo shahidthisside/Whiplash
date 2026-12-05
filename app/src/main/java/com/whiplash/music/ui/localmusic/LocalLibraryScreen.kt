@@ -72,6 +72,8 @@ fun LocalLibraryScreen(
     onOpenHistory: (() -> Unit)? = null,
     backEnabled: Boolean = true,
     resetKey: Int = 0,
+    /** Space taken by the app header; pages without a cover start below it. */
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val viewModel: LocalLibraryViewModel = viewModel(factory = LocalLibraryViewModelFactory(context))
@@ -168,16 +170,18 @@ fun LocalLibraryScreen(
         onOpenSection = { sectionName = it.name },
         onOpenHistory = onOpenHistory,
         onPlayQueue = onPlayQueue,
-        modifier = if (section != null || detailKind != null) Modifier.clearAndSetSemantics {} else Modifier,
+        modifier = Modifier.padding(top = topInset)
+            .then(if (section != null || detailKind != null) Modifier.clearAndSetSemantics {} else Modifier),
     )
     var shownSection by remember { mutableStateOf(section) }
     if (section != null) shownSection = section
     LibrarySlideOverlay(visible = section != null) {
         shownSection?.let { s ->
             Box(
+                // The page paints its own background: cover pages cover the
+                // app header, the others start below it.
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(Modifier.appBackground())
                     .then(if (detailKind != null) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 LibrarySectionPage(
@@ -191,6 +195,7 @@ fun LocalLibraryScreen(
                     onPlayQueue = onPlayQueue,
                     onAlbumClick = openAlbum,
                     onArtistClick = openArtist,
+                    topInset = topInset,
                 )
             }
         }
@@ -245,16 +250,14 @@ private fun LocalCollectionPage(
     val songs by songsFlow.collectAsState(initial = null)
     val list = songs.orEmpty()
     val tint = com.whiplash.music.ui.theme.tintForName(title)
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = GlassTokens.spaceXs), verticalAlignment = Alignment.CenterVertically) {
-            com.whiplash.music.ui.theme.PlainIconButton(contentDescription = "Back", onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = com.whiplash.music.ui.theme.WhiplashColors.textPrimary)
-            }
-        }
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val barSpace = com.whiplash.music.ui.theme.LocalStatusBarTop.current + com.whiplash.music.ui.theme.CoverTopBarHeight
+    Box(modifier = with(coverState) { Modifier.fillMaxSize().coverPage() }) {
         if (songs == null) {
-            com.whiplash.music.ui.theme.CollectionPageSkeleton(rows = 6)
-            return@Column
-        }
+            Box(Modifier.fillMaxSize().padding(top = barSpace).padding(horizontal = GlassTokens.spaceMd)) {
+                com.whiplash.music.ui.theme.CollectionPageSkeleton(rows = 6)
+            }
+        } else {
         com.whiplash.music.ui.common.TrackCollectionPage(
             items = list,
             eyebrow = if (isAlbum) "Album" else "Artist",
@@ -266,9 +269,10 @@ private fun LocalCollectionPage(
                     uri = list.firstOrNull { it.artworkUri != null }?.artworkUri,
                     name = title,
                     fallbackIcon = if (isAlbum) Icons.Filled.Album else Icons.Filled.Person,
-                    modifier = if (isAlbum) m else m.clip(androidx.compose.foundation.shape.CircleShape),
+                    modifier = m,
                 )
             },
+            coverState = coverState,
             onPlayQueue = onPlayQueue,
             sortKey = "local_${if (isAlbum) "album" else "artist"}_$id",
             heroActions = {
@@ -286,6 +290,8 @@ private fun LocalCollectionPage(
                 )
             },
         )
+        }
+        com.whiplash.music.ui.theme.CoverTopBar(state = if (songs == null) null else coverState, title = title, onBack = onBack)
     }
 }
 

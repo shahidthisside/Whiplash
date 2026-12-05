@@ -3,7 +3,9 @@
 // is not permitted without written permission. See LICENSE.
 package com.whiplash.music.ui.playlists
 
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,12 +45,20 @@ import com.whiplash.music.ui.theme.WhiplashColors
 @androidx.compose.material3.ExperimentalMaterial3Api
 @Composable
 fun PlaylistDetailScreen(
-    playlist: Playlist,
+    opened: Playlist,
     onBack: () -> Unit,
     onPlayQueue: (queue: List<PlayableItem>, startIndex: Int) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as WhiplashApplication
+    // The playlist as saved now, so a rename (here, from the list or by sync)
+    // shows at once. A playlist deleted while open closes the page.
+    val live by androidx.compose.runtime.remember(opened.id) {
+        app.libraryRepository.observePlaylists()
+            .map { all -> all.firstOrNull { it.id == opened.id } ?: MISSING }
+    }.collectAsState(initial = opened)
+    androidx.compose.runtime.LaunchedEffect(live === MISSING) { if (live === MISSING) onBack() }
+    val playlist = if (live === MISSING) opened else live
     val viewModel: PlaylistDetailViewModel = viewModel(
         // Real, reported bug: this screen's viewModel() call site never
         // changes when the open playlist changes — only the `playlist`
@@ -141,31 +151,15 @@ private fun ModernPlaylistDetail(
     banner: @Composable () -> Unit = {},
 ) {
     val tint = com.whiplash.music.ui.theme.tintForName(playlist.name)
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = GlassTokens.spaceXs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlainIconButton(contentDescription = "Back", onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = WhiplashColors.textPrimary)
-            }
-            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            if (tracks.size >= 2) {
-                PlainIconButton(contentDescription = "Reorder songs in ${playlist.name}", onClick = onReorder, size = 48.dp) {
-                    Icon(Icons.Filled.SwapVert, contentDescription = null, tint = WhiplashColors.textPrimary)
-                }
-            }
-            if (tracks.isNotEmpty()) {
-                PlainIconButton(contentDescription = "Share ${playlist.name}", onClick = onShare, size = 48.dp) {
-                    Icon(Icons.Filled.Share, contentDescription = null, tint = WhiplashColors.textPrimary)
-                }
-            }
-        }
-        banner()
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val barSpace = com.whiplash.music.ui.theme.LocalStatusBarTop.current + com.whiplash.music.ui.theme.CoverTopBarHeight
+    Box(modifier = with(coverState) { Modifier.fillMaxSize().coverPage() }) {
         if (loading) {
-            com.whiplash.music.ui.theme.CollectionPageSkeleton(rows = 6)
-            return@Column
-        }
+            Column(Modifier.fillMaxSize().padding(top = barSpace).padding(horizontal = GlassTokens.spaceMd)) {
+                banner()
+                com.whiplash.music.ui.theme.CollectionPageSkeleton(rows = 6)
+            }
+        } else {
         com.whiplash.music.ui.common.TrackCollectionPage(
             items = tracks,
             eyebrow = if (playlist.pinned) "Pinned playlist" else "Playlist",
@@ -176,7 +170,7 @@ private fun ModernPlaylistDetail(
                     playlist = playlist,
                     tracks = tracks,
                     modifier = m,
-                    cornerRadius = com.whiplash.music.ui.theme.WhiplashRadius.medium,
+                    cornerRadius = 0.dp,
                     emptyTile = { em -> com.whiplash.music.ui.theme.GradientIconCover(Icons.AutoMirrored.Filled.QueueMusic, tint, em) },
                 )
             },
@@ -198,6 +192,31 @@ private fun ModernPlaylistDetail(
                     tint = tint,
                 )
             },
+            coverState = coverState,
+            headerExtra = banner,
         )
+        }
+
+        // Back, Reorder and Share over the cover; a solid bar with the name once it scrolls away.
+        com.whiplash.music.ui.theme.CoverTopBar(
+            state = if (loading) null else coverState,
+            title = playlist.name,
+            onBack = onBack,
+        ) {
+            val ink = androidx.compose.material3.LocalContentColor.current
+            if (tracks.size >= 2) {
+                PlainIconButton(contentDescription = "Reorder songs in ${playlist.name}", onClick = onReorder, size = 48.dp) {
+                    Icon(Icons.Filled.SwapVert, contentDescription = null, tint = ink)
+                }
+            }
+            if (tracks.isNotEmpty()) {
+                PlainIconButton(contentDescription = "Share ${playlist.name}", onClick = onShare, size = 48.dp) {
+                    Icon(Icons.Filled.Share, contentDescription = null, tint = ink)
+                }
+            }
+        }
     }
 }
+
+/** Stands for "no longer saved" while the live lookup above runs. */
+private val MISSING = Playlist(id = Long.MIN_VALUE, name = "", description = null, artworkUrl = null)

@@ -118,7 +118,7 @@ internal fun PlaylistCoverOptionsSheet(
 }
 
 @Composable
-private fun CoverOptionRow(
+internal fun CoverOptionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,

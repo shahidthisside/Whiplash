@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -192,19 +193,12 @@ fun CollectionHero(
                     .padding(start = 16.dp),
             ) {
                 Text(
-                    text = eyebrow.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold),
-                    color = readableTint(lerp(tint, WhiplashColors.textPrimary, 0.35f), 4.5f),
-                    maxLines = 1,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = WhiplashColors.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() },
+                    modifier = Modifier.semantics { heading(); contentDescription = "$eyebrow, $title" },
                 )
                 if (subtitle != null) {
                     Spacer(Modifier.height(4.dp))

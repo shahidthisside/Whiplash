@@ -54,6 +54,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +76,7 @@ import com.whiplash.music.ui.theme.GlassTokens
 import com.whiplash.music.ui.theme.PlainIconButton
 import com.whiplash.music.ui.theme.WhiplashColors
 import com.whiplash.music.ui.theme.tintForName
+import com.whiplash.music.ui.theme.fullBleed
 
 /**
  * Artist/channel page: a large photo banner with the name over it, Play /
@@ -101,23 +103,9 @@ fun ArtistDetailScreen(
     )
     val state by viewModel.state.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = GlassTokens.spaceXs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlainIconButton(contentDescription = "Back", onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = WhiplashColors.textPrimary)
-            }
-            val loaded = (state as? ArtistDetailUiState.Loaded)?.detail
-            if (loaded != null) {
-                Spacer(Modifier.weight(1f))
-                PlainIconButton(contentDescription = "Share", onClick = { shareLink(context, displayName(loaded.name), loaded.channelUrl) }) {
-                    Icon(Icons.Filled.Share, contentDescription = null, tint = WhiplashColors.textPrimary)
-                }
-            }
-        }
-
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val barSpace = com.whiplash.music.ui.theme.LocalStatusBarTop.current + com.whiplash.music.ui.theme.CoverTopBarHeight
+    Box(modifier = with(coverState) { Modifier.fillMaxSize().coverPage() }) {
         // Loading -> Error/Loaded crossfade, so the spinner doesn't vanish abruptly.
         AnimatedContent(
             // Target is the state itself so each pane renders its OWN state
@@ -139,10 +127,13 @@ fun ArtistDetailScreen(
             label = "artistDetailState",
         ) { s ->
             when (s) {
-                is ArtistDetailUiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                is ArtistDetailUiState.Loading -> Box(
+                    modifier = Modifier.fillMaxSize().padding(top = barSpace).padding(horizontal = GlassTokens.spaceMd),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     com.whiplash.music.ui.theme.CollectionPageSkeleton(round = true)
                 }
-                is ArtistDetailUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                is ArtistDetailUiState.Error -> Box(modifier = Modifier.fillMaxSize().padding(top = barSpace), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "Couldn't load this artist",
@@ -156,7 +147,20 @@ fun ArtistDetailScreen(
                 }
                 is ArtistDetailUiState.Loaded -> {
                     val found by viewModel.foundAlbums.collectAsState()
-                    ArtistDetailContent(s.detail.copy(albums = s.detail.albums.ifEmpty { found }), onPlayQueue, onOpenAlbum)
+                    ArtistDetailContent(s.detail.copy(albums = s.detail.albums.ifEmpty { found }), onPlayQueue, onOpenAlbum, coverState)
+                }
+            }
+        }
+
+        val loaded = (state as? ArtistDetailUiState.Loaded)?.detail
+        com.whiplash.music.ui.theme.CoverTopBar(
+            state = if (loaded != null) coverState else null,
+            title = loaded?.let { displayName(it.name) }.orEmpty(),
+            onBack = onBack,
+        ) {
+            if (loaded != null) {
+                PlainIconButton(contentDescription = "Share", onClick = { shareLink(context, displayName(loaded.name), loaded.channelUrl) }) {
+                    Icon(Icons.Filled.Share, contentDescription = null, tint = androidx.compose.material3.LocalContentColor.current)
                 }
             }
         }
@@ -172,6 +176,7 @@ private fun ArtistDetailContent(
     detail: YoutubeArtistDetail,
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
     onOpenAlbum: (YoutubePlaylistResult) -> Unit,
+    coverState: com.whiplash.music.ui.theme.CoverScrollState,
 ) {
     val songs = detail.popularSongs
     var albumMenu by remember { mutableStateOf<YoutubePlaylistResult?>(null) }
@@ -180,9 +185,15 @@ private fun ArtistDetailContent(
         items = songs,
         onPlayQueue = onPlayQueue,
         modifier = Modifier.fillMaxSize(),
+        // Side padding on the rows only, so the photo can run edge to edge.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = GlassTokens.spaceMd,
+            end = GlassTokens.spaceMd,
+            bottom = GlassTokens.miniPlayerReservedHeight,
+        ),
         header = {
             Column {
-                ArtistHero(detail, onPlayQueue)
+                ArtistHero(detail, onPlayQueue, coverState)
                 when {
                     songs.isNotEmpty() -> SectionTitle("Popular songs")
                     detail.albums.isEmpty() -> Text(
@@ -206,75 +217,69 @@ private fun ArtistDetailContent(
 }
 
 /**
- * Photo banner: the artist picture at full width (fetched large, so it
- * stays sharp), fading into the page at the bottom where the name sits,
- * then the action row.
+ * The artist picture edge to edge from the top of the screen (fetched
+ * large, so it stays sharp), fading into the page, with the name on its
+ * faded bottom, then the facts and the action row.
  */
 @Composable
-private fun ArtistHero(detail: YoutubeArtistDetail, onPlayQueue: (List<PlayableItem>, Int) -> Unit) {
+private fun ArtistHero(
+    detail: YoutubeArtistDetail,
+    onPlayQueue: (List<PlayableItem>, Int) -> Unit,
+    coverState: com.whiplash.music.ui.theme.CoverScrollState,
+) {
     val context = LocalContext.current
     val name = displayName(detail.name)
     val songs = detail.popularSongs
     Column(Modifier.fillMaxWidth().padding(bottom = GlassTokens.spaceSm)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.1f)
-                .clip(RoundedCornerShape(28.dp))
-                .background(lerp(WhiplashColors.background, tintForName(name), 0.45f)),
-        ) {
-            if (detail.artworkUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(artworkAtSize(detail.artworkUrl, 1200)).crossfade(true).build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = name.take(1).uppercase(),
-                    style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
-                    color = com.whiplash.music.ui.theme.inkOn(lerp(WhiplashColors.background, tintForName(name), 0.45f)),
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-            // Fade to the page colour so the name reads on any photo.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.45f to Color.Transparent,
-                            1f to WhiplashColors.background.copy(alpha = 0.92f),
-                        ),
-                    ),
-            )
-            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
-                Text(
-                    text = "ARTIST",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = MaterialTheme.typography.labelSmall.letterSpacing * 1.5f,
-                    ),
-                    color = WhiplashColors.textSecondary,
-                )
+        val placeholder = lerp(WhiplashColors.background, tintForName(name), 0.45f)
+        com.whiplash.music.ui.theme.BlendedCover(
+            modifier = with(coverState) { Modifier.fullBleed(GlassTokens.spaceMd).trackCover() },
+            overlay = {
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                     color = WhiplashColors.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() },
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp)
+                        .semantics { heading(); contentDescription = "Artist, $name" },
                 )
-                val facts = listOfNotNull(
-                    detail.subscriberCount?.let { "${com.whiplash.music.ui.common.formatCompactCount(it)} subscribers" },
-                    songs.size.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
-                    detail.albums.size.takeIf { it > 0 }?.let { if (it == 1) "1 album" else "${it} albums" },
-                ).joinToString(" · ")
-                if (facts.isNotBlank()) {
-                    Text(text = facts, style = MaterialTheme.typography.bodySmall, color = WhiplashColors.textSecondary)
+            },
+        ) {
+            Box(Modifier.fillMaxSize().background(placeholder)) {
+                if (detail.artworkUrl != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context).data(artworkAtSize(detail.artworkUrl, 1200)).crossfade(true).build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = name.take(1).uppercase(),
+                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
+                        color = com.whiplash.music.ui.theme.inkOn(placeholder),
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 }
             }
+        }
+        val facts = listOfNotNull(
+            detail.subscriberCount?.let { "${com.whiplash.music.ui.common.formatCompactCount(it)} subscribers" },
+            songs.size.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
+            detail.albums.size.takeIf { it > 0 }?.let { if (it == 1) "1 album" else "${it} albums" },
+        ).joinToString(" · ")
+        if (facts.isNotBlank()) {
+            Text(
+                text = facts,
+                style = MaterialTheme.typography.bodyMedium,
+                color = WhiplashColors.textSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
         }
         if (songs.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -292,7 +297,8 @@ private fun ArtistHero(detail: YoutubeArtistDetail, onPlayQueue: (List<PlayableI
                 }
                 com.whiplash.music.ui.theme.RoundActionButton(
                     contentDescription = "Start $name radio",
-                    onClick = { onPlayQueue(listOf(songs.first()), 0) },
+                    // The top song, followed by related music (even with Autoplay off).
+                    onClick = { (context.applicationContext as WhiplashApplication).playbackController.startRadio(songs.first()) },
                 ) {
                     Icon(Icons.Filled.Radio, contentDescription = null, tint = WhiplashColors.textPrimary, modifier = Modifier.size(22.dp))
                 }

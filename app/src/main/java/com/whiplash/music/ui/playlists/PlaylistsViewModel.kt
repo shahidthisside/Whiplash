@@ -170,8 +170,10 @@ class PlaylistsViewModel(
      * its real name, since that reflects what genuinely happened, but
      * reports 0 tracks imported rather than claiming success either way.
      */
-    fun importPlaylist(url: String) {
+    fun importPlaylist(pasted: String) {
         if (_isImporting.value) return
+        // A shared message ("Check out this playlist https://…") carries the link inside it.
+        val url = Regex("""https?://\S+""").find(pasted)?.value?.trimEnd('.', ',', ')', '!', '?') ?: pasted.trim()
         if (com.whiplash.music.data.spotify.SpotifyLink.looksLikeSpotify(url) && spotifyImporter != null) {
             importFromSpotify(url, spotifyImporter)
             return
@@ -187,9 +189,8 @@ class PlaylistsViewModel(
                 // playlist; once saving starts, the import finishes and says so.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     saved = true
-                    val playlistId = libraryRepository.createPlaylist(playlistName)
+                    val playlistId = libraryRepository.createPlaylistWith(playlistName, imported.tracks)
                     sources?.record(playlistId, url)
-                    libraryRepository.addAllToPlaylist(playlistId, imported.tracks)
                     ToastController.show(
                         if (imported.tracks.isEmpty()) {
                             "Imported \"$playlistName\" but couldn't match any tracks"
@@ -237,9 +238,8 @@ class PlaylistsViewModel(
                     // screen or a late Cancel can't leave a half-saved import.
                     else -> kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         saved = true
-                        val playlistId = libraryRepository.createPlaylist(name)
+                        val playlistId = libraryRepository.createPlaylistWith(name, result.matched)
                         sources?.record(playlistId, link)
-                        libraryRepository.addAllToPlaylist(playlistId, result.matched)
                         if (result.unmatched.isEmpty() && !collection.isPartial) {
                             ToastController.show("Imported \"$name\" (${songs(result.matched.size)})")
                         } else {

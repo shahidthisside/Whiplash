@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -57,6 +58,7 @@ import com.whiplash.music.ui.theme.GlassButton
 import com.whiplash.music.ui.theme.GlassTokens
 import com.whiplash.music.ui.theme.PlainIconButton
 import com.whiplash.music.ui.theme.WhiplashColors
+import com.whiplash.music.ui.theme.fullBleed
 import com.whiplash.music.ui.theme.WhiplashRadius
 
 /** Album/playlist detail screen (section 39): large artwork, real track listing, play/shuffle. */
@@ -75,27 +77,9 @@ fun AlbumDetailScreen(
     )
     val state by viewModel.state.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
-        // Back on the left, Share on the right once the page has loaded.
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = GlassTokens.spaceXs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlainIconButton(contentDescription = "Back", onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = WhiplashColors.textPrimary)
-            }
-            if (state is AlbumDetailUiState.Loaded) {
-                val loadedDetail = (state as AlbumDetailUiState.Loaded).detail
-                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                PlainIconButton(
-                    contentDescription = "Share",
-                    onClick = { shareYoutubePlaylist(context, loadedDetail) },
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, tint = WhiplashColors.textPrimary)
-                }
-            }
-        }
-
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val barSpace = com.whiplash.music.ui.theme.LocalStatusBarTop.current + com.whiplash.music.ui.theme.CoverTopBarHeight
+    Box(modifier = with(coverState) { Modifier.fillMaxSize().coverPage() }) {
         // Loading -> Error/Loaded crossfade — a plain fade (this is a
         // vertical, one-directional progression with no "back" concept),
         // so the loading spinner doesn't just vanish/appear abruptly once
@@ -124,10 +108,13 @@ fun AlbumDetailScreen(
             label = "albumDetailState",
         ) { s ->
             when (s) {
-                is AlbumDetailUiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                is AlbumDetailUiState.Loading -> Box(
+                    modifier = Modifier.fillMaxSize().padding(top = barSpace).padding(horizontal = GlassTokens.spaceMd),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     com.whiplash.music.ui.theme.CollectionPageSkeleton()
                 }
-                is AlbumDetailUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                is AlbumDetailUiState.Error -> Box(modifier = Modifier.fillMaxSize().padding(top = barSpace), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "Couldn't load this album",
@@ -143,7 +130,21 @@ fun AlbumDetailScreen(
                         GlassButton(text = "Retry", onClick = viewModel::load)
                     }
                 }
-                is AlbumDetailUiState.Loaded -> AlbumDetailContent(s.detail, onPlayQueue)
+                is AlbumDetailUiState.Loaded -> AlbumDetailContent(s.detail, onPlayQueue, coverState)
+            }
+        }
+
+        // Back and Share over the cover; a solid bar with the title once it scrolls away.
+        val loadedDetail = (state as? AlbumDetailUiState.Loaded)?.detail
+        com.whiplash.music.ui.theme.CoverTopBar(
+            state = if (loadedDetail != null) coverState else null,
+            title = loadedDetail?.title?.replace(ALBUM_PREFIX, "")?.ifBlank { loadedDetail.title }.orEmpty(),
+            onBack = onBack,
+        ) {
+            if (loadedDetail != null) {
+                PlainIconButton(contentDescription = "Share", onClick = { shareYoutubePlaylist(context, loadedDetail) }) {
+                    Icon(Icons.Filled.Share, contentDescription = null, tint = androidx.compose.material3.LocalContentColor.current)
+                }
             }
         }
     }
@@ -154,10 +155,11 @@ fun AlbumDetailScreen(
 private fun AlbumDetailContent(
     detail: com.whiplash.music.domain.model.YoutubePlaylistDetail,
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
+    coverState: com.whiplash.music.ui.theme.CoverScrollState,
 ) {
     if (detail.tracks.isEmpty()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            AlbumDetailHeader(detail, onPlayQueue)
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
+            AlbumDetailHeader(detail, onPlayQueue, coverState)
             Text(
                 text = "No tracks found for this album.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -178,7 +180,13 @@ private fun AlbumDetailContent(
         items = detail.tracks,
         onPlayQueue = onPlayQueue,
         modifier = Modifier.fillMaxSize(),
-        header = { AlbumDetailHeader(detail, onPlayQueue) },
+        // Side padding on the rows only, so the cover can run edge to edge.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = GlassTokens.spaceMd,
+            end = GlassTokens.spaceMd,
+            bottom = GlassTokens.miniPlayerReservedHeight,
+        ),
+        header = { AlbumDetailHeader(detail, onPlayQueue, coverState) },
     )
 }
 
@@ -189,66 +197,44 @@ private fun isAlbum(detail: com.whiplash.music.domain.model.YoutubePlaylistDetai
     ALBUM_PREFIX.containsMatchIn(detail.title) || "list=OLAK5uy" in detail.url
 
 /**
- * Album / playlist header: the cover large and centred (sharpest available,
- * see [AlbumCover]) over a wash of the cover's own colours, then the kind,
- * title, "artist · songs · length", and Play / Shuffle with round Save to
- * Playlists and Download buttons beside them.
+ * Album / playlist header: the cover edge to edge from the top of the
+ * screen, fading into the page (sharpest available, see [AlbumCover]), the
+ * title on its faded bottom, then "artist · songs · length", and Play /
+ * Shuffle with round Save, Favorite and Download buttons beside them.
  */
 @androidx.compose.material3.ExperimentalMaterial3Api
 @Composable
 private fun AlbumDetailHeader(
     detail: com.whiplash.music.domain.model.YoutubePlaylistDetail,
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
+    coverState: com.whiplash.music.ui.theme.CoverScrollState,
 ) {
     val album = isAlbum(detail)
     val title = detail.title.replace(ALBUM_PREFIX, "").ifBlank { detail.title }
     val candidates = (detail.artworkCandidates + listOfNotNull(detail.artworkUrl, detail.tracks.firstOrNull()?.artworkUri)).distinct()
-    val palette by com.whiplash.music.ui.player.rememberArtworkPalette(candidates.lastOrNull(), enabled = true)
-    val wash by androidx.compose.animation.animateColorAsState(
-        palette?.mesh?.firstOrNull()?.let { androidx.compose.ui.graphics.Color(it) }
-            ?: com.whiplash.music.ui.theme.tintForName(title).copy(alpha = 0.35f),
-        tween(GlassTokens.animSlow),
-        label = "albumWash",
-    )
-    val shape = RoundedCornerShape(20.dp)
-
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = GlassTokens.spaceMd)
-            .clip(RoundedCornerShape(28.dp))
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(wash, WhiplashColors.background)))
-            .padding(horizontal = 18.dp, vertical = 22.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = GlassTokens.spaceMd),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.72f)
-                .aspectRatio(1f)
-                .shadow(24.dp, shape)
-                .clip(shape)
-                .background(WhiplashColors.surfaceElevated),
+        com.whiplash.music.ui.theme.BlendedCover(
+            modifier = with(coverState) { Modifier.fullBleed(GlassTokens.spaceMd).trackCover() },
+            overlay = {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = WhiplashColors.textPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp)
+                        .semantics { heading(); contentDescription = (if (album) "Album, " else "Playlist, ") + title },
+                )
+            },
         ) {
-            AlbumCover(candidates = candidates)
+            Box(Modifier.fillMaxSize().background(WhiplashColors.surfaceElevated)) { AlbumCover(candidates = candidates) }
         }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(18.dp))
-        Text(
-            text = if (album) "ALBUM" else "PLAYLIST",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = MaterialTheme.typography.labelSmall.letterSpacing * 1.5f,
-            ),
-            color = WhiplashColors.textSecondary,
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            color = WhiplashColors.textPrimary,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp).semantics { heading() },
-        )
         val summary = listOfNotNull(
             detail.uploaderName?.takeIf { it.isNotBlank() },
             detail.tracks.takeIf { it.isNotEmpty() }?.let { com.whiplash.music.ui.theme.collectionSummary(it) },

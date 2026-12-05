@@ -705,9 +705,10 @@ fun PlaylistsScreen(
                     } else {
                         "All ${downloadable.size} songs in \"${toDownload.name}\" will be downloaded for offline playback."
                     },
-                    confirmLabel = "Download",
+                    // Nothing to download: the button just closes, and says so.
+                    confirmLabel = if (downloadable.isEmpty()) "OK" else "Download",
                     onConfirm = {
-                        app.downloadManager.downloadAll(downloadable)
+                        if (downloadable.isNotEmpty()) app.downloadManager.downloadAll(downloadable)
                         playlistPendingDownload = null
                     },
                     onDismiss = { playlistPendingDownload = null },

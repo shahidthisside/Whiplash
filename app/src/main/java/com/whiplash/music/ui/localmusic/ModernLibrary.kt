@@ -41,6 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -67,14 +68,21 @@ import com.whiplash.music.ui.theme.GlassSearchField
 import com.whiplash.music.ui.theme.GlassTokens
 import com.whiplash.music.ui.theme.PlainIconButton
 import com.whiplash.music.ui.theme.WhiplashColors
+import com.whiplash.music.ui.theme.appBackground
 import com.whiplash.music.ui.theme.WhiplashRadius
 
 /** The Library's sections, each opened as its own page from the start page. */
-internal enum class LibrarySection(val label: String, val icon: ImageVector, val tint: Color) {
-    DOWNLOADS("Downloads", Icons.Filled.DownloadForOffline, Color(0xFF4DB88A)),
-    SONGS("Songs", Icons.Filled.MusicNote, Color(0xFF5B8DEF)),
-    ALBUMS("Albums", Icons.Filled.Album, Color(0xFFB36BD8)),
-    ARTISTS("Artists", Icons.Filled.Person, Color(0xFFE39B4B)),
+internal enum class LibrarySection(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color,
+    /** The card's bright two-colour gradient, in the same hue as [tint] (like Home's mood pills). */
+    val gradient: Pair<Color, Color>,
+) {
+    DOWNLOADS("Downloads", Icons.Filled.DownloadForOffline, Color(0xFF4DB88A), Color(0xFF1FD68C) to Color(0xFF0A9A86)),
+    SONGS("Songs", Icons.Filled.MusicNote, Color(0xFF5B8DEF), Color(0xFF4A8BFF) to Color(0xFF5B3FE0)),
+    ALBUMS("Albums", Icons.Filled.Album, Color(0xFFB36BD8), Color(0xFFD94BF0) to Color(0xFF7B2CBF)),
+    ARTISTS("Artists", Icons.Filled.Person, Color(0xFFE39B4B), Color(0xFFFFA41B) to Color(0xFFEF5A3C)),
 }
 
 private val HISTORY_TINT = Color(0xFF3FA7D6)
@@ -247,7 +255,7 @@ private fun CategoryCard(
             .clip(shape)
             .background(
                 androidx.compose.ui.graphics.Brush.linearGradient(
-                    listOf(lerp(section.tint, Color.White, 0.05f), lerp(section.tint, Color.Black, 0.5f)),
+                    listOf(section.gradient.first, section.gradient.second),
                 ),
             )
             .clickable(role = Role.Button, onClickLabel = "Open ${section.label}") {
@@ -431,6 +439,7 @@ internal fun LibrarySectionPage(
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
     onAlbumClick: (LocalAlbum) -> Unit,
     onArtistClick: (LocalArtist) -> Unit,
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val songs by viewModel.songs.collectAsState()
     val albums by viewModel.albums.collectAsState()
@@ -446,12 +455,36 @@ internal fun LibrarySectionPage(
     // Space used, refreshed whenever the set of downloads changes.
     val downloadBytes by androidx.compose.runtime.produceState(0L, downloads.size) { value = viewModel.downloadsBytes() }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = GlassTokens.spaceMd)) {
-        val needsPermission = section != LibrarySection.DOWNLOADS && !hasMediaPermission
-        val localEmpty = songs.isEmpty() && albums.isEmpty() && artists.isEmpty()
-        // Downloads and Songs carry their name in the header card, so the back row stays bare.
-        val heroPage = !needsPermission && !localEmpty && (section == LibrarySection.DOWNLOADS || section == LibrarySection.SONGS)
-        SectionBackRow(if (heroPage || section == LibrarySection.DOWNLOADS) null else section.label, onBack)
+    val needsPermission = section != LibrarySection.DOWNLOADS && !hasMediaPermission
+    val localEmpty = songs.isEmpty() && albums.isEmpty() && artists.isEmpty()
+    val rows: List<PlayableItem> = inFlight.values.toList() + downloads
+    // Downloads and Songs with songs in them open with their cover edge to edge.
+    val coverPageName = when {
+        section == LibrarySection.DOWNLOADS && rows.isNotEmpty() -> "downloads"
+        section == LibrarySection.SONGS && !needsPermission && songs.isNotEmpty() -> "songs"
+        else -> null
+    }
+    val coverChoice = rememberLibraryCoverChoice(coverPageName ?: "none")
+    var changingCover by remember { mutableStateOf(false) }
+    val coverTracks: List<PlayableItem> = if (section == LibrarySection.DOWNLOADS) downloads else songs
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val pageTitle = if (section == LibrarySection.DOWNLOADS) "Downloads" else "All songs"
+    val blendedCover: @Composable (Modifier) -> Unit = { m ->
+        val uri = libraryCoverUri(coverChoice, coverTracks)
+        if (uri != null) {
+            com.whiplash.music.ui.theme.ArtworkWithFallback(artworkUri = uri, seed = uri, modifier = m)
+        } else {
+            com.whiplash.music.ui.theme.GradientIconCover(section.icon, section.tint, m)
+        }
+    }
+
+    Box(
+        modifier = if (coverPageName != null) with(coverState) { Modifier.fillMaxSize().appBackground().coverPage() }
+        else Modifier.fillMaxSize().padding(top = topInset).appBackground(),
+    ) {
+    Column(modifier = Modifier.fillMaxSize().then(if (coverPageName != null) Modifier else Modifier.padding(horizontal = GlassTokens.spaceMd))) {
+        // Downloads carries its name in the header card, so the back row stays bare.
+        if (coverPageName == null) SectionBackRow(if (section == LibrarySection.DOWNLOADS) null else section.label, onBack)
         when {
             needsPermission -> com.whiplash.music.ui.theme.CollectionEmptyState(
                 icon = section.icon,
@@ -474,7 +507,6 @@ internal fun LibrarySectionPage(
             }
             section != LibrarySection.DOWNLOADS && localEmpty -> EmptyLibraryState(onRescan = viewModel::rescan)
             section == LibrarySection.DOWNLOADS -> {
-                val rows: List<PlayableItem> = inFlight.values.toList() + downloads
                 com.whiplash.music.ui.common.TrackCollectionPage(
                     items = rows,
                     eyebrow = "Offline",
@@ -484,7 +516,8 @@ internal fun LibrarySectionPage(
                         if (inFlight.isNotEmpty()) "${inFlight.size} downloading" else null,
                         downloadBytes.takeIf { it > 0L }?.let(::formatStorage),
                     ).joinToString(" · ").ifBlank { null },
-                    cover = { m -> com.whiplash.music.ui.theme.GradientIconCover(section.icon, section.tint, m) },
+                    cover = if (coverPageName != null) blendedCover else { m -> com.whiplash.music.ui.theme.GradientIconCover(section.icon, section.tint, m) },
+                    coverState = if (coverPageName != null) coverState else null,
                     onPlayQueue = onPlayQueue,
                     sortKey = "library_downloads",
                     defaultSortLabel = "Recently downloaded",
@@ -501,16 +534,16 @@ internal fun LibrarySectionPage(
                                     androidx.compose.material3.CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp,
-                                        color = WhiplashColors.textSecondary,
+                                        color = WhiplashColors.textPrimary,
                                     )
                                 } else {
-                                    Icon(Icons.Filled.SaveAlt, contentDescription = null, tint = WhiplashColors.textSecondary)
+                                    Icon(Icons.Filled.SaveAlt, contentDescription = null, tint = WhiplashColors.textPrimary)
                                 }
                             }
                         }
                         if (rows.isNotEmpty()) {
                             PlainIconButton(contentDescription = "Clear all downloads", onClick = { confirmClear = true }, size = 48.dp) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = WhiplashColors.textSecondary)
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = WhiplashColors.textPrimary)
                             }
                         }
                     },
@@ -529,7 +562,8 @@ internal fun LibrarySectionPage(
                 eyebrow = "On this phone",
                 title = "All songs",
                 tint = section.tint,
-                cover = { m -> com.whiplash.music.ui.theme.GradientIconCover(section.icon, section.tint, m) },
+                cover = if (coverPageName != null) blendedCover else { m -> com.whiplash.music.ui.theme.GradientIconCover(section.icon, section.tint, m) },
+                coverState = if (coverPageName != null) coverState else null,
                 onPlayQueue = onPlayQueue,
                 sortKey = "library_songs",
                 defaultSortLabel = "Library order",
@@ -538,6 +572,24 @@ internal fun LibrarySectionPage(
             section == LibrarySection.ALBUMS -> ModernAlbumGrid(albums, albumArt, onAlbumClick)
             else -> ModernArtistList(artists, songs, onArtistClick)
         }
+    }
+    if (coverPageName != null) {
+        com.whiplash.music.ui.theme.CoverTopBar(state = coverState, title = pageTitle, onBack = onBack) {
+            val ink = androidx.compose.material3.LocalContentColor.current
+            PlainIconButton(contentDescription = "Change cover of $pageTitle", onClick = { changingCover = true }, size = 48.dp) {
+                Icon(Icons.Filled.Image, contentDescription = null, tint = ink)
+            }
+        }
+    }
+    }
+    if (changingCover && coverPageName != null) {
+        LibraryCoverSheet(
+            page = coverPageName,
+            title = pageTitle,
+            tracks = coverTracks,
+            stored = coverChoice,
+            onClose = { changingCover = false },
+        )
     }
 
     if (confirmSaveAll) {

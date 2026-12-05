@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.filled.WavingHand
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -165,6 +166,7 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
     val lastStreamSource by viewModel.lastStreamSource.collectAsState()
     val lyricsBlurUnfocused by viewModel.lyricsBlurUnfocused.collectAsState()
     val homeShelvesEnabled by viewModel.homeShelvesEnabled.collectAsState()
+    val homeGreetingEnabled by viewModel.homeGreetingEnabled.collectAsState()
     val exploreEnabled by viewModel.exploreEnabled.collectAsState()
     val replayEnabled by viewModel.replayEnabled.collectAsState()
     val quickPicksGridCount by viewModel.quickPicksGridCount.collectAsState()
@@ -366,7 +368,7 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
                 cloudScope.launch {
                     // Account first: if the Drive delete fails, nothing is erased.
                     when (val r = cloudSync.prepareAppReset(alsoDrive)) {
-                        com.whiplash.music.data.sync.CloudSyncManager.SyncResult.Synced -> wipeAppData(resetContext)
+                        com.whiplash.music.data.sync.CloudSyncManager.SyncResult.Synced -> if (!wipeAppData(resetContext)) resetting = false
                         is com.whiplash.music.data.sync.CloudSyncManager.SyncResult.Failed -> {
                             resetting = false
                             com.whiplash.music.ui.common.ToastController.show("Couldn't reach Drive. Nothing was erased.")
@@ -1114,6 +1116,18 @@ fun SettingsScreen(resetKey: Int = 0, backEnabled: Boolean = true) {
                                         CustomAccentEditor(colors = customThemeColors, onChange = viewModel::setCustomThemeColors, onPreview = viewModel::previewCustomThemeColors)
                                     }
                                 }
+                            }
+                        }
+
+                        if (shown(SettingEntry.HOME_GREETING)) {
+                            SettingItem(divider = rows.next()) {
+                                SettingToggleRow(
+                                    title = "Greeting card",
+                                    icon = Icons.Filled.WavingHand,
+                                    subtitle = "Show the greeting for the time of day at the top of Home.",
+                                    checked = homeGreetingEnabled,
+                                    onCheckedChange = viewModel::setHomeGreetingEnabled,
+                                )
                             }
                         }
 
@@ -2736,11 +2750,12 @@ private fun showSignInResult(step: com.whiplash.music.data.sync.CloudSyncManager
  * database, settings, downloads, caches and sync state. Android closes the
  * app afterwards; the next launch is a fresh install.
  */
-private fun wipeAppData(context: android.content.Context) {
-    val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-    if (!am.clearApplicationUserData()) {
-        com.whiplash.music.ui.common.ToastController.show("Couldn't reset the app")
-    }
+/** Erases everything and closes the app; false (with a message) if Android refused. */
+private fun wipeAppData(context: android.content.Context): Boolean {
+    val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+    val wiped = am?.let { runCatching { it.clearApplicationUserData() }.getOrDefault(false) } ?: false
+    if (!wiped) com.whiplash.music.ui.common.ToastController.show("Couldn't reset the app")
+    return wiped
 }
 
 /**

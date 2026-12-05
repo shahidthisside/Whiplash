@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.ui.unit.dp
+import com.whiplash.music.ui.theme.appBackground
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
@@ -48,12 +51,14 @@ import com.whiplash.music.ui.theme.WhiplashColors
 fun FavoritesScreen(
     onPlayQueue: (queue: List<PlayableItem>, startIndex: Int) -> Unit,
     onBack: () -> Unit = {},
+    /** Space taken by the app header, kept clear while the page is empty. */
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as WhiplashApplication
     val viewModel: FavoritesViewModel = viewModel(factory = FavoritesViewModelFactory(app.libraryRepository))
     val favorites by viewModel.favorites.collectAsState()
-    ModernFavorites(favorites, onPlayQueue)
+    ModernFavorites(favorites, onPlayQueue, onBack, topInset)
 }
 
 /**
@@ -66,8 +71,16 @@ fun FavoritesScreen(
 private fun ModernFavorites(
     favorites: List<PlayableItem>,
     onPlayQueue: (List<PlayableItem>, Int) -> Unit,
+    onBack: () -> Unit,
+    topInset: androidx.compose.ui.unit.Dp,
 ) {
     val tint = LIKED_TINT
+    // With songs in it, the page opens with a cover edge to edge (the latest
+    // liked song's, or one the listener picked), like the other collection pages.
+    val blended = favorites.isNotEmpty()
+    val coverState = com.whiplash.music.ui.theme.rememberCoverScrollState()
+    val coverChoice = com.whiplash.music.ui.localmusic.rememberLibraryCoverChoice("favorites")
+    var changingCover by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.whiplash.music.WhiplashApplication
     var confirmClear by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmClear && app != null) {
@@ -87,16 +100,28 @@ private fun ModernFavorites(
             onDismiss = { confirmClear = false },
         )
     }
+    androidx.compose.foundation.layout.Box(
+        modifier = if (blended) with(coverState) { Modifier.fillMaxSize().appBackground().coverPage() }
+        else Modifier.fillMaxSize().padding(top = topInset),
+    ) {
     com.whiplash.music.ui.common.TrackCollectionPage(
         items = favorites,
         eyebrow = "Collection",
         title = "Liked songs",
         tint = tint,
-        cover = { m -> com.whiplash.music.ui.theme.GradientIconCover(Icons.Filled.Favorite, tint, m) },
+        cover = { m ->
+            val uri = com.whiplash.music.ui.localmusic.libraryCoverUri(coverChoice, favorites)
+            if (blended && uri != null) {
+                com.whiplash.music.ui.theme.ArtworkWithFallback(artworkUri = uri, seed = uri, modifier = m)
+            } else {
+                com.whiplash.music.ui.theme.GradientIconCover(Icons.Filled.Favorite, tint, m)
+            }
+        },
+        coverState = if (blended) coverState else null,
         onPlayQueue = onPlayQueue,
         sortKey = "favorites",
         defaultSortLabel = "Recently liked",
-        modifier = Modifier.padding(horizontal = GlassTokens.spaceMd),
+        modifier = if (blended) Modifier else Modifier.padding(horizontal = GlassTokens.spaceMd),
         heroActions = {
             if (favorites.isNotEmpty()) {
                 com.whiplash.music.ui.common.BatchDownloadIconButton(batchName = "Liked songs", tracks = favorites)
@@ -118,6 +143,24 @@ private fun ModernFavorites(
             )
         },
     )
+    if (blended) {
+        com.whiplash.music.ui.theme.CoverTopBar(state = coverState, title = "Liked songs", onBack = onBack) {
+            val ink = androidx.compose.material3.LocalContentColor.current
+            com.whiplash.music.ui.theme.PlainIconButton(contentDescription = "Change cover of Liked songs", onClick = { changingCover = true }, size = 48.dp) {
+                androidx.compose.material3.Icon(Icons.Filled.Image, contentDescription = null, tint = ink)
+            }
+        }
+    }
+    }
+    if (changingCover && blended) {
+        com.whiplash.music.ui.localmusic.LibraryCoverSheet(
+            page = "favorites",
+            title = "Liked songs",
+            tracks = favorites,
+            stored = coverChoice,
+            onClose = { changingCover = false },
+        )
+    }
 }
 
 /** Pink used for the Liked songs page. */

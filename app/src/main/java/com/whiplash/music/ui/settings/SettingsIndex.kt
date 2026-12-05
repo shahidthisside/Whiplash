@@ -56,6 +56,7 @@ enum class SettingEntry(val section: SettingsSection, val title: String, val key
     MUSIC_TASTE(SettingsSection.APPEARANCE, "Your music taste", "personalise personalize onboarding languages genres artists favourite home recommendations"),
     EXPLORE(SettingsSection.APPEARANCE, "Explore in Search", "new releases charts moods genres browse"),
     REPLAY(SettingsSection.APPEARANCE, "Monthly Replay", "recap stats wrapped top songs artists minutes listened month"),
+    HOME_GREETING(SettingsSection.APPEARANCE, "Greeting card", "home greeting good morning evening hello card top"),
     HOME_SHELVES(SettingsSection.APPEARANCE, "Home shelves", "recommendations feed albums playlists for you"),
     APP_THEME(SettingsSection.APPEARANCE, "Theme", "theme dark light liquid glass oled black catppuccin nord rose pine custom mode appearance"),
     GLASS_OPACITY(SettingsSection.APPEARANCE, "Glass opacity", "liquid glass transparency frosted clear tint blur"),

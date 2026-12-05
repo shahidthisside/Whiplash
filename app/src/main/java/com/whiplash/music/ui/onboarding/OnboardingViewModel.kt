@@ -44,6 +44,9 @@ class OnboardingViewModel(
     val searchResults: StateFlow<List<YoutubeArtistResult>> = _searchResults
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching
+    private val _searchFailed = MutableStateFlow(false)
+    /** The last artist search couldn't reach YouTube Music (as opposed to finding no one). */
+    val searchFailed: StateFlow<Boolean> = _searchFailed
     private var searchJob: Job? = null
 
     private val lookups = Semaphore(4)
@@ -78,6 +81,8 @@ class OnboardingViewModel(
                         break
                     }
                 }
+                // Still nothing after every try: show the initial instead of loading forever.
+                if (name !in _photos.value) _photos.update { it + (name to null) }
                 inFlight.remove(name)
             }
         }
@@ -87,15 +92,19 @@ class OnboardingViewModel(
     fun searchArtists(query: String) {
         searchJob?.cancel()
         val q = query.trim()
+        _searchFailed.value = false
         if (q.length < 2) {
             _searchResults.value = emptyList()
             _searching.value = false
             return
         }
+        // Searching from the first keystroke, so "No artists found" doesn't flash during the wait.
+        _searching.value = true
         searchJob = viewModelScope.launch {
             delay(350)
-            _searching.value = true
-            val results = runCatching { search.searchArtists(q) }.getOrDefault(emptyList())
+            val found = com.whiplash.music.domain.util.runCatchingCancellable { search.searchArtists(q) }
+            _searchFailed.value = found.isFailure
+            val results = found.getOrDefault(emptyList())
             _searchResults.value = results.take(12)
             results.forEach { r -> if (r.name !in _photos.value) _photos.update { it + (r.name to r.artworkUrl) } }
             _searching.value = false

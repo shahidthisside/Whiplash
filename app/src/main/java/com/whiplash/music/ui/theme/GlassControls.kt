@@ -201,9 +201,26 @@ fun PlainIconButton(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val backing = LocalIconBacking.current
+        if (backing > 0f) {
+            // Over a cover: a soft dark disc keeps a white icon readable on
+            // bright art and on lettering in the cover.
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .graphicsLayer { alpha = backing }
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+            )
+        }
         content()
     }
 }
+
+/**
+ * How much of a dark disc [PlainIconButton] draws behind its icon, from 0 to 1.
+ * Set by [CoverTopBar] while its buttons sit over a cover.
+ */
+internal val LocalIconBacking = androidx.compose.runtime.compositionLocalOf { 0f }
 
 /** Small glass chip for filters/tags (section 43). */
 @Composable

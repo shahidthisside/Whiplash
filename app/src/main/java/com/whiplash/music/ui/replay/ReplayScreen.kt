@@ -182,7 +182,11 @@ fun ReplayScreen(
             val items = viewModel.playable(tracks)
             if (items.isNotEmpty()) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onPlayQueue(items, index.coerceIn(0, items.lastIndex))
+                // By id: a phone song that's gone drops out of [items], so
+                // positions no longer line up with the rows shown.
+                val tappedId = tracks.getOrNull(index)?.trackId
+                val start = items.indexOfFirst { it.id == tappedId }.takeIf { it >= 0 } ?: index.coerceIn(0, items.lastIndex)
+                onPlayQueue(items, start)
             }
         }
     }
@@ -1007,7 +1011,6 @@ fun ReplayHomeCard(summary: ReplaySummary, isCurrentMonth: Boolean, onOpen: () -
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = GlassTokens.spaceMd)) {
-                Text("REPLAY", style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp, color = Color.White.copy(alpha = 0.75f))
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,

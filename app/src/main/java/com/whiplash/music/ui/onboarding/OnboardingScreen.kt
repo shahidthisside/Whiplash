@@ -253,7 +253,9 @@ fun OnboardingFlow(
                 onBack = ::back,
                 onSkip = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    when (step) {
+                    // First run: Skip means "none". Reopened from Settings, Skip
+                    // leaves the saved picks alone instead of erasing them.
+                    if (startAt == OnboardingStep.WELCOME) when (step) {
                         OnboardingStep.LANGUAGES -> languages = emptyList()
                         OnboardingStep.GENRES -> genres = emptyList()
                         OnboardingStep.ARTISTS -> artists = emptyList()
@@ -1097,6 +1099,7 @@ private fun ArtistPicker(
     val photos by vm.photos.collectAsState()
     val results by vm.searchResults.collectAsState()
     val searching by vm.searching.collectAsState()
+    val searchFailed by vm.searchFailed.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(suggestions) { vm.loadPhotos(suggestions) }
     // Picks from search stay visible (first) after the search is cleared.
@@ -1122,10 +1125,10 @@ private fun ArtistPicker(
             if (query.isNotBlank() && names.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        if (searching) {
-                            CircularProgressIndicator(color = WhiplashColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
-                        } else {
-                            Text("No artists found", color = WhiplashColors.textSecondary)
+                        when {
+                            searching -> CircularProgressIndicator(color = WhiplashColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                            searchFailed -> Text("Couldn't search. Check your connection", color = WhiplashColors.textSecondary)
+                            query.trim().length >= 2 -> Text("No artists found", color = WhiplashColors.textSecondary)
                         }
                     }
                 }
