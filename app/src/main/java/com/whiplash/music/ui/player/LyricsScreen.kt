@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
@@ -89,6 +90,7 @@ import kotlinx.coroutines.launch
  * Swipe down (anywhere, or past the top of the lyrics) or press Back to
  * close. The drag follows the finger and springs back if let go early.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsScreen(
     item: PlayableItem,
@@ -114,6 +116,10 @@ fun LyricsScreen(
 ) {
     BackHandler(onBack = onClose)
     var searchOpen by remember { mutableStateOf(false) }
+    // Share lyrics: open with the long-pressed line ("" from the menu).
+    // The synced line long-pressed to share, or -1 for Share lyrics in the menu.
+    var shareFrom by remember { mutableStateOf<Int?>(null) }
+    val canShare = lyrics is LyricsResult.Synced || lyrics is LyricsResult.Plain
     val openSearch: (() -> Unit)? = actions?.let { { searchOpen = true } }
     // A new song closes the search: its results were for the last one.
     androidx.compose.runtime.LaunchedEffect(item.source, item.id) {
@@ -202,6 +208,7 @@ fun LyricsScreen(
                 onSetLyricStrip = onSetLyricStrip,
                 onSearch = openSearch,
                 onUseAutomatic = if (picked) actions?.onUseAutomatic else null,
+                onShare = if (canShare) ({ shareFrom = -1 }) else null,
             )
             LyricsBody(
                 result = lyrics,
@@ -212,6 +219,7 @@ fun LyricsScreen(
                 blurUnfocused = blurUnfocused,
                 onRetry = actions?.onRetry,
                 onSearch = openSearch,
+                onShareLine = { index -> shareFrom = index },
                 modifier = Modifier
                     .weight(1f)
                     .fadingEdges(),
@@ -224,6 +232,16 @@ fun LyricsScreen(
                 onOpenPlayer = onClose,
             )
         }
+    }
+    val shareStart = shareFrom
+    if (shareStart != null && canShare) {
+        LyricsShareSheet(
+            item = item,
+            lyrics = lyrics,
+            colors = colors,
+            startLine = shareStart.takeIf { it >= 0 },
+            onDismiss = { shareFrom = null },
+        )
     }
     if (searchOpen && actions != null) {
         LyricsSearchSheet(
@@ -265,12 +283,13 @@ private fun LyricsTopBar(
     onSetLyricStrip: (Boolean) -> Unit,
     onSearch: (() -> Unit)? = null,
     onUseAutomatic: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val synced = lyrics is LyricsResult.Synced
     // Search is offered once a lookup has finished, so a wrong or missing
     // result can be replaced; timing and the player line need synced lyrics.
-    val hasMenu = synced || (onSearch != null && lyrics != null)
+    val hasMenu = synced || onShare != null || (onSearch != null && lyrics != null)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -296,6 +315,17 @@ private fun LyricsTopBar(
     if (menuOpen && hasMenu) {
         // Same sheet and row style as the player's own ⋯ menu.
         GlassSheet(onDismissRequest = { menuOpen = false }) {
+            if (onShare != null) {
+                LyricsOptionRow(
+                    icon = Icons.Filled.Share,
+                    label = "Share lyrics",
+                    subtitle = "Pick lines and share them as a picture",
+                    modifier = Modifier.clickable(role = Role.Button) {
+                        menuOpen = false
+                        onShare()
+                    },
+                ) {}
+            }
             if (onSearch != null) {
                 LyricsOptionRow(
                     icon = Icons.Filled.Search,

@@ -112,4 +112,28 @@ class LyricsProviderChainTest {
         assertEquals("Adele", LyricsOvhProvider.primaryArtist("Adele - Topic"))
         assertEquals("line1\nline2\n\nline3", LyricsOvhProvider.normalizeLyrics("Paroles de la chanson X par Y\r\nline1\r\nline2\n\n\n\nline3\n"))
     }
+
+    @Test
+    fun `plain answer while the synced source failed is not settled`() = runTest {
+        val a = Fake("LRCLIB", true, LyricsResult.Error("offline"))
+        val b = Fake("LYRICS_OVH", false, plain)
+        val r = chain(a, b).lookup(LyricsSourcePreference.AUTO, "t", "a", 0)
+        assertEquals(plain, r.result)
+        assertEquals(false, r.settled)
+    }
+
+    @Test
+    fun `a cancelled lookup is not counted as a provider failure`() = runTest {
+        val cancelling = object : LyricsProvider {
+            override val id = "LRCLIB"
+            override val supportsSync = true
+            override val displayName = id
+            override suspend fun getLyrics(title: String, artist: String, durationMs: Long): LyricsResult =
+                throw kotlinx.coroutines.CancellationException("skipped")
+        }
+        val c = LyricsProviderChain(listOf(cancelling), clock = { now })
+        val thrown = runCatching { c.lookup(LyricsSourcePreference.AUTO, "t", "a", 0) }.exceptionOrNull()
+        assert(thrown is kotlinx.coroutines.CancellationException)
+        assertEquals(ProviderHealth(), c.health.value["LRCLIB"])
+    }
 }

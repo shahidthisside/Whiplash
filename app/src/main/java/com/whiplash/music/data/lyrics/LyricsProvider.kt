@@ -40,7 +40,12 @@ data class ProviderHealth(
 }
 
 /** A lookup result plus which provider produced it (null when none succeeded). */
-data class LyricsLookup(val result: LyricsResult, val providerId: String?)
+data class LyricsLookup(
+    val result: LyricsResult,
+    val providerId: String?,
+    /** False when a source that could have synced lyrics failed, so this answer is worth asking again later. */
+    val settled: Boolean = true,
+)
 
 /**
  * Runs lookups against [providers] in order and tracks each provider's health.
@@ -70,21 +75,25 @@ class LyricsProviderChain(
         val candidates = candidatesFor(preference)
         var plain: LyricsLookup? = null
         var sawError: LyricsResult.Error? = null
+        var syncSourceFailed = false
 
         for (provider in candidates) {
             // Nothing later can improve on a plain result unless it can sync.
             if (plain != null && !provider.supportsSync) continue
-            val result = runCatching { provider.getLyrics(title, artist, durationMs) }
+            val result = com.whiplash.music.domain.util.runCatchingCancellable { provider.getLyrics(title, artist, durationMs) }
                 .getOrElse { LyricsResult.Error(it.message ?: "Lyrics lookup failed") }
             record(provider.id, result)
             when (result) {
                 is LyricsResult.Synced -> return LyricsLookup(result, provider.id)
                 is LyricsResult.Plain -> if (plain == null) plain = LyricsLookup(result, provider.id)
-                is LyricsResult.Error -> if (sawError == null) sawError = result
+                is LyricsResult.Error -> {
+                    if (sawError == null) sawError = result
+                    if (provider.supportsSync) syncSourceFailed = true
+                }
                 LyricsResult.Unavailable -> Unit
             }
         }
-        plain?.let { return it }
+        plain?.let { return it.copy(settled = !syncSourceFailed) }
         return LyricsLookup(sawError ?: LyricsResult.Unavailable, null)
     }
 

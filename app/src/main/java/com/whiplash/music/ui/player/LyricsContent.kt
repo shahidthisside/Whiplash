@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +92,8 @@ fun LyricsBody(
     blurUnfocused: Boolean = false,
     onRetry: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
+    /** Long-press on a line: share it (its text). */
+    onShareLine: ((Int) -> Unit)? = null,
 ) {
     // Keep the screen on only while lyrics are on screen and the song is
     // playing: the display otherwise times out mid-verse while someone is
@@ -103,7 +106,7 @@ fun LyricsBody(
     Box(modifier = modifier.fillMaxWidth()) {
         when (result) {
             null -> LoadingState()
-            is LyricsResult.Synced -> SyncedLyricsView(result.lines, positionMs, isPlaying, offsetMs, onSeekTo, blurUnfocused)
+            is LyricsResult.Synced -> SyncedLyricsView(result.lines, positionMs, isPlaying, offsetMs, onSeekTo, blurUnfocused, onShareLine)
             is LyricsResult.Plain -> PlainLyricsView(result.text)
             is LyricsResult.Error -> MessageState(
                 icon = Icons.Filled.MusicOff,
@@ -245,6 +248,7 @@ private fun SyncedLyricsView(
     offsetMs: Long,
     onSeekTo: (Long) -> Unit,
     blurUnfocused: Boolean,
+    onShareLine: ((Int) -> Unit)? = null,
 ) {
     // The per-track offset shifts the position the lines are matched
     // against, not the lines themselves, so the list keeps stable keys and
@@ -334,6 +338,7 @@ private fun SyncedLyricsView(
                 blur = blurUnfocused && !userBrowsing,
                 reduceMotion = reduceMotion,
                 onClick = { onSeekTo(seekTargetForLyricLine(line.timestampMs, offsetMs)) },
+                onLongClick = onShareLine?.let { share -> { share(index) } },
             )
         }
     }
@@ -350,6 +355,7 @@ private fun SyncedLyricsView(
  * - Optional blur on lines away from the active one (Android 12+).
  * Reduce animations turns every transition into an instant change.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun LyricLineRow(
     line: LyricLine,
@@ -358,6 +364,7 @@ private fun LyricLineRow(
     blur: Boolean,
     reduceMotion: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val isActive = distance == 0
     val emphasis = lineEmphasis(distance)
@@ -405,7 +412,13 @@ private fun LyricLineRow(
             if (blurDp > 0.dp) Modifier.blur(blurDp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
             else Modifier,
         )
-        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+        .combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClickLabel = if (onLongClick != null) "Share lyrics" else null,
+            onLongClick = onLongClick,
+        )
 
     if (wordSynced) {
         val text = wordHighlightText(line, positionMs.value, baseColor, dimColor.copy(alpha = 0.7f))

@@ -242,8 +242,9 @@ class LrcLibProvider(
      * song titled slightly differently on YouTube and on LRCLIB still
      * matches.
      */
-    private fun normalizeForMatch(raw: String): String = raw
-        .lowercase()
+    private fun normalizeForMatch(raw: String): String = java.text.Normalizer
+        .normalize(raw.lowercase(), java.text.Normalizer.Form.NFKD)
+        .replace(LATIN_ACCENT_REGEX, "")
         .replace(PARENTHETICAL_REGEX, " ")
         .replace(NOISE_WORDS_REGEX, " ")
         .replace(NON_ALPHANUMERIC_REGEX, " ")
@@ -356,7 +357,10 @@ class LrcLibProvider(
         private val PARENTHETICAL_REGEX = Regex("""[(\[][^)\]]*[)\]]""")
         private val NOISE_WORDS_REGEX =
             Regex("""\b(official|video|audio|lyrical|lyrics|full|song|hd|4k|remastered)\b""")
-        private val NON_ALPHANUMERIC_REGEX = Regex("""[^a-z0-9]+""")
+        // Letters of every script count (Hindi, Korean, Arabic titles), with
+        // their vowel signs; only Latin accents are folded away above.
+        private val NON_ALPHANUMERIC_REGEX = Regex("""[^\p{L}\p{M}\p{N}]+""")
+        private val LATIN_ACCENT_REGEX = Regex("""[\u0300-\u036f]""")
         private val WHITESPACE_RUN_REGEX = Regex("""\s+""")
     }
 }

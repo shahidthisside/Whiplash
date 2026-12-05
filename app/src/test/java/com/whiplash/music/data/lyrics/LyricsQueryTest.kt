@@ -110,6 +110,27 @@ class LyricsQueryTest {
     }
 
     @Test
+    fun `a downloaded song keeps its lyrics after Clear cache`() = runTest {
+        val cache = LyricsCache(tmp.newFolder("cache"))
+        val saved = LyricsCache(tmp.newFolder("saved"))
+        val fake = Fake(synced)
+        val p = LyricsPrefetcher(
+            chain = LyricsProviderChain(listOf(fake)),
+            cache = cache,
+            picks = saved,
+            preference = { LyricsSourcePreference.AUTO },
+            wifiOnly = { false },
+            isMetered = { false },
+        )
+        assertTrue(p.prefetch("abc", "t", "a", 1000))
+        cache.clear()
+        val key = LyricsQuery.cacheKey(LyricsSourcePreference.AUTO, MediaSource.DOWNLOAD, "abc")
+        assertEquals(synced, saved.get(key)?.result)
+        assertFalse(p.prefetch("abc", "t", "a", 1000))
+        assertEquals(1, fake.calls)
+    }
+
+    @Test
     fun `a failed prefetch isn't saved, so playing the song tries again`() = runTest {
         val cache = LyricsCache(tmp.root)
         val fake = Fake(LyricsResult.Error("offline"))

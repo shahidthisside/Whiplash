@@ -81,13 +81,16 @@ class LyricsViewModel(
                     // Lyrics the listener picked in Search lyrics win over any lookup.
                     val pick = withContext(Dispatchers.IO) { picks.get(manualKey) ?: lyricsCache.get(manualKey) }
                     _picked.value = pick != null
-                    val cached = pick ?: withContext(Dispatchers.IO) { lyricsCache.get(key) }
+                    // Lyrics saved with a download (see LyricsPrefetcher) outlive the cache.
+                    val cached = pick ?: withContext(Dispatchers.IO) { lyricsCache.get(key) ?: picks.get(key) }
                     if (cached != null) {
                         emit(cached)
                     } else {
                         emit(null) // Loading — represented as null, distinct from a real Unavailable result.
                         val result = providerChain.lookup(source, item.title, item.artist, item.durationMs)
-                        withContext(Dispatchers.IO) { lyricsCache.put(key, result) }
+                        // Plain lyrics found while the synced source was down aren't
+                        // kept, so the synced ones are tried again next time.
+                        if (result.settled) withContext(Dispatchers.IO) { lyricsCache.put(key, result) }
                         emit(result)
                     }
                 }

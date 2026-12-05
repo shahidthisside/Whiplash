@@ -33,10 +33,20 @@ class LyricsPrefetcher(
         val source = preference()
         val key = LyricsQuery.cacheKey(source, MediaSource.YOUTUBE, id)
         val manual = LyricsQuery.manualKey(MediaSource.YOUTUBE, id)
-        if (picks.get(manual) != null || cache.get(manual) != null || cache.get(key) != null) {
+        if (picks.get(manual) != null || cache.get(manual) != null || picks.get(key) != null) {
             return@withLock false
         }
-        cache.put(key, chain.lookup(source, title, artist, durationMs))
+        val found = cache.get(key) ?: chain.lookup(source, title, artist, durationMs)
+            .also { if (it.settled) cache.put(key, it) }
+        // Plain lyrics found while the synced source was down are tried again later.
+        if (!found.settled) return@withLock true
+        // A downloaded song's lyrics also go in app storage, so Clear cache,
+        // the cache's size limit and its 30-day expiry don't take them away.
+        if (found.result is com.whiplash.music.domain.model.LyricsResult.Synced ||
+            found.result is com.whiplash.music.domain.model.LyricsResult.Plain
+        ) {
+            if (picks !== cache) picks.put(key, found)
+        }
         true
     }
 }

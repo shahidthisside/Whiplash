@@ -5,6 +5,7 @@
   is not permitted without written permission. See LICENSE.
 -->
 <paths>
-    <!-- Replay posters only; nothing else in the app is shared as a file. -->
+    <!-- Replay posters and lyrics cards; nothing else in the app is shared as a file. -->
     <cache-path name="replay" path="replay/" />
+    <cache-path name="lyrics_share" path="lyrics_share/" />
 </paths>
