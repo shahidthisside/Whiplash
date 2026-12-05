@@ -79,6 +79,7 @@ The full list is in the [changelog](CHANGELOG.md).
 - Gapless playback, fade between tracks, playback speed from 0.5x to 2x, and Skip Silence.
 - A sleep timer: fixed times, end of song or end of queue.
 - Previous restarts the song after its first 3 seconds.
+- A home screen widget with the cover, Previous, Play/Pause and Next, and app icon shortcuts for Resume, Shuffle downloads and Search.
 - Separate audio quality for Wi-Fi and mobile data, an audio cache for instant replays, and an audio output picker in the player menu.
 - Stats for nerds: where the audio comes from, its format and bitrate.
 
@@ -96,7 +97,7 @@ The full list is in the [changelog](CHANGELOG.md).
 - Settings › Reset recommendations forgets what the radio learned.
 
 ### Home
-- A greeting for the time of day and mood pills (Energize, Relax, Workout, Focus and more) that show that mood's songs and playlists.
+- A greeting for the time of day (can be turned off) and mood pills (Energize, Relax, Workout, Focus and more) that show that mood's songs and playlists.
 - **Jump back in:** your pinned and recent songs in two columns, eight to a page, swiping sideways for more.
 - **Quick picks:** built from the radios of songs you finish and YouTube Music's "You might also like", four to a column, with Play all.
   - Both appear instantly on launch from their last saved copy.
@@ -113,14 +114,16 @@ The full list is in the [changelog](CHANGELOG.md).
   - Optional blur of the other lines.
   - Per-song timing.
   - The current line above the seek bar, if you want it.
+- Share lyrics as a card: pick up to five lines and a colour, and share it as a picture.
 - Lyrics come from LRCLIB with lyrics.ovh as a fallback. They're cached for offline use and never made up.
 - Search lyrics: edit the song name and artist and pick the right lyrics from LRCLIB, or go back to the automatic ones. Downloaded songs save their lyrics so they work offline.
 - The queue has sections (played, now playing, from autoplay), drag to reorder, swipe to remove with undo, and shuffle up next.
 
 ### Search and Explore
-- Search songs, albums, artists and playlists, with suggestions, recent searches and infinite scroll.
-- Modern album, artist and playlist pages, with Play, Shuffle, Start radio, Download and Share.
-- Explore: new releases, charts, and mood and genre pages.
+- Search songs, albums, artists and playlists, with infinite scroll. Suggestions show songs, artists and playlists with covers, and recent searches have a ↖ arrow to edit them.
+- Long-press a card on Home or Explore for Play next, Add to queue and Save.
+- Album, artist and playlist pages with the cover edge to edge, fading into the page, and Play, Shuffle, Start radio, Download and Share.
+- Explore, from YouTube Music's own pages: new albums and singles, numbered Trending songs, YouTube Charts, Top artists, and Moods and Genres tiles that open YouTube Music's playlists. It opens instantly from its last copy.
 
 ### Library
 - A Library start page with Downloads, Songs, Albums, Artists, History and Shuffle all.
@@ -246,7 +249,7 @@ UI (Compose)  →  ViewModel  →  PlaybackController  →  MediaController  →
 | Lyrics | LRCLIB, lyrics.ovh |
 | Sync | Google Drive (Google Play services sign-in) |
 | Performance | Baseline profile |
-| Tests | 450 unit tests (JUnit) |
+| Tests | 491 unit tests (JUnit) |
 
 **Minimum SDK:** 26 (Android 8.0) · **Target SDK:** 36
 

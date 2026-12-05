@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Share lyrics as a card**, like Spotify: long-press a lyric line, or use ⋯ › Share lyrics. Pick up to five lines and a colour from the song's cover, and share the picture with the cover, title and artist.
+- **Search suggestions show songs, artists and playlists with their covers** under the typed suggestions. Tap a song to play it, or long-press it for its menu.
+- A **↖ arrow on each recent search** puts it back in the search box to edit.
+- **Long-press menus on Home and Explore:** song cards and Trending rows open the song menu (Play next, Add to queue, Add to playlist and more); album and playlist cards open Play, Shuffle, Play next, Add to queue, Favorites, Save to Playlists, Download and Share.
+- **A home screen widget** with the song's cover across the whole widget, its name and artist, and Previous, Play/Pause and Next.
+- **App shortcuts** on the app icon: Resume, Shuffle downloads and Search.
+
 ### Changed
 - **A new Home, laid out like the big streaming apps.**
   - A greeting for the time of day, and mood pills (Energize, Relax, Workout, Focus, Party, Romance, Sad, Commute). Tapping one shows that mood's songs and playlists, in your first picked language; tapping it again goes back.
@@ -13,13 +21,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Quick picks** are a sideways list of four songs per column, up to 20, and never repeat a song from Jump back in. Each row has a ⋮ menu and a downloaded mark.
   - **Your mixes:** a Daily Mix around each of your top three artists and a Discover mix of artists you haven't played. They are built once a day and kept, so they show at once.
   - **Shelves with a reason:** "Because you listened to X" (other artists like them), "More from X" (only albums by exactly that artist), Forgotten favourites, Your favourites, and playlists from your music taste. Each artist gets one shelf, songs aren't repeated across shelves, and song shelves have Play all.
-  - Section titles have a reason line, a See all or Play all button, and a ⋮ menu (History and Clear Speed dial moved there). Long titles wrap instead of running under the buttons.
+  - Section titles have a See all or Play all button and a ⋮ menu (History and Clear Speed dial moved there). Long titles wrap instead of running under the buttons.
   - Home ends with "Explore more music" instead of loading forever.
 - The Speed dial and Quick Picks page and grid settings were removed, since Home no longer uses pages.
+- **Explore in Search now comes from YouTube Music's own Explore, Charts and Moods & genres pages** instead of keyword searches.
+  - In order: **Trending** (the top songs, numbered in columns of four, with Play all), four **Moods & moments** tiles, **New releases**, **Charts**, **Top artists**, then **Genres**.
+  - **New releases** are real albums, singles and EPs, labelled like "Single · Artist".
+  - **Charts:** the YouTube Charts playlists for your country, and **Top artists**.
+  - **Moods & moments** (four tiles at first) and **Genres** (eight) as separate groups, each with Show all. Moods Home already has as pills come last. Each opens YouTube Music's own page of playlist rows.
+  - The Refresh button is gone: pull down to refresh.
+  - Explore opens at once from its last saved copy and reloads when it's a few hours old. If YouTube Music's pages can't be read, it falls back to searches and the built-in genres.
+- Library's Downloads, Songs, Albums and Artists cards have brighter colours.
+- **Album, artist and playlist pages open with the cover edge to edge**, from the top of the screen and fading into the page, like YouTube Music and Spotify. The title sits on the faded part. Back and Share stay readable in white over the cover; once it scrolls away the bar turns solid with the name. The fade uses each theme's own background colour.
+- **Recent searches appear when you tap the search box**, as in YouTube Music, with Clear all and a remove button on each one. Back closes them. The Explore title and the History button above Explore are gone.
+- Library's album and artist pages, All songs, Downloads and Liked songs open with the same edge-to-edge cover. All songs, Downloads and Liked songs use the first song's cover; the picture button at the top right lets you pick another song's cover or a photo from the gallery.
+- **Settings › Greeting card** turns the greeting at the top of Home on or off (on by default). The mood pills stay either way.
+- Section and page titles no longer have a small line above them ("Based on your listening", "Albums and singles", "COLLECTION", "ALBUM", "MOOD & GENRE", "REPLAY" and the like); the titles say enough. TalkBack still reads the kind of page.
 
 ### Fixed
+- Tapping the media notification or the lock screen player now opens Whiplash.
+- Next (in the app, the notification, a headset or the widget) moves to the next song with Repeat One on; Repeat One only replays a song that ends by itself. The End of queue sleep timer now works with Repeat One too.
+- The Resume and Shuffle downloads shortcuts work when the app wasn't running (Resume used to open without playing, and Shuffle downloads could say there were no downloads).
+- Swiping Whiplash away from Recents while a song was loading no longer stops it.
+- A song whose connection dropped partway no longer ends early and skips to the next one; the rest is fetched again.
+- Clear cache while a song plays no longer breaks that song.
+- Restoring a full backup while signed in to sync no longer deletes songs, playlists and favorites from Drive and your other phones. An empty library after a reset is merged with Drive instead of wiping it.
+- Restoring History keeps the higher Monthly Replay counts instead of lowering ones counted since the backup.
+- Lyrics: skipping songs quickly no longer pauses LRCLIB as if it were down; Hindi, Korean, Arabic and other non-Latin titles find their lyrics; plain lyrics found while LRCLIB was unreachable are looked up again later instead of kept for 30 days.
+- Search: infinite scroll keeps working after a failed first page, and starting a new search can't show errors from the old one. Searching your songs for "%" or "_" finds those characters instead of every song.
+- Importing a playlist works with a whole shared message, not only a bare link. Spotify playlists cut at 100 songs say the import is partial.
+- Shared YouTube links with a stray "%" open, and "watch?list=" links open the playlist.
+- A mood on Home that returned the same playlist twice could crash.
+- The widget keeps wide covers in shape, stays within the home screen's picture limit, and never shows an older song after a newer one.
+- A dropped connection while downloading a cover no longer leaves a broken picture. Tapping Download right after launch no longer briefly freezes the app.
+- A playlist's gallery cover that a backup couldn't carry falls back to its song covers after restore.
+- Backups now carry the covers picked from the gallery for playlists and for All songs, Downloads and Liked songs, the lyrics picked in Search lyrics, and that onboarding was done. Songs from your phone are matched by name on restore, so favorites, history and playlists find them on a new phone instead of pointing at the wrong song.
+- A damaged sync file on Drive no longer makes every sync fail: it's rebuilt from this phone's last sync.
+- If Android won't let playback restart from the background, a "Tap to keep listening" notification appears.
+- Start radio on an artist page (and on a song) builds a radio even with Autoplay off.
+- When a source refuses a song (unavailable, sign-in), the other source is tried before giving up. When every source is cooling down after errors, they're tried anyway instead of a tap doing nothing. Searching or opening pages offline no longer counts against NewPipe for playback.
+- Add to queue and Play next with nothing playing start the song instead of hiding it in an empty queue. Play next on several songs with shuffle on plays them in the order shown.
+- Search: editing the text while the first search loads goes back to suggestions; a failed song search no longer hides albums, playlists and artists that loaded; a successful retry clears the old error; more results from an old search can't land in a new one.
+- Album and playlist menus: Save to Playlists no longer sticks on "Saving…" when the songs can't load, Download offers a retry, and saving several already-saved albums at once doesn't make copies.
+- Sign in with Google no longer sticks on "Signing in…" after leaving the screen, and Reset app recovers if Android refuses.
+- The lyrics button with nothing playing no longer opens lyrics later by itself. Sharing a repeated chorus line picks the line you pressed.
+- Onboarding: Skip, when reopened from Settings, keeps your saved picks; artist photos that can't load show the initial; an offline artist search says so instead of "No artists found".
+- Download playlist on a playlist with nothing to download shows OK instead of a Download button that does nothing.
+- Songs on your phone that can't be read aren't reopened on every library scan.
 - With button navigation (or gesture navigation), an empty band sat between the tab bar and the system buttons: the navigation bar's height was added twice.
 - "Albums by Chino" mixed Chino Pacas with Chino & Nacho: artists credited with "&" are kept whole and album shelves match the artist exactly.
+- Replay's Play top songs starts at the song you tapped.
+- A filter left on in a playlist that later shrank to one song no longer hides every song.
+- A failed download no longer holds a download slot while it waits to clear its error.
+- Reset recommendations during autoplay is no longer undone by the radio saving what it had learned.
+- A failed read of play history no longer wipes what the radio learned.
+- Quick picks refreshes no longer overlap and replace each other.
+- The back and share buttons on album, playlist and Liked songs pages stay readable on bright covers: a darker shade at the top, and a soft dark circle behind each button while the cover shows.
+- A playlist page shows a rename straight away, and closes if the playlist is deleted while open.
+- An import that fails while saving no longer leaves an empty playlist behind.
+- Startup now warms the same Quick picks searches Home runs, onboarding picks included.
+- The ↖ arrow on a recent search or suggestion puts the cursor at the end of the text, not the start.
 
 ## [1.2.0] - 2026-12-04
 
