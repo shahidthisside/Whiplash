@@ -358,6 +358,7 @@ fun HomeScreen(
         ) {
             item(key = "greeting") {
                 HomeGreetingHeader(
+                    showGreeting = viewModel.homeGreetingEnabled.collectAsState().value,
                     greeting = greeting,
                     line = com.whiplash.music.domain.model.homeGreetingLine(hour),
                     moods = com.whiplash.music.domain.model.HOME_MOODS,
@@ -408,7 +409,6 @@ fun HomeScreen(
                     item(key = "mood-playlists") {
                         HomeShelfRow(
                             title = "${mood.label} playlists",
-                            subtitle = null,
                             items = moodPlaylists.map { HomeViewModel.ShelfItem.Collection(it) },
                             onClick = onShelfClick,
                             onLongClick = onShelfLongClick,
@@ -455,7 +455,6 @@ fun HomeScreen(
                 item(key = "qp-title") {
                     HomeSectionTitle(
                         title = "Quick picks",
-                        subtitle = "Based on your listening",
                         actionLabel = if (homeQuickPicks.isNotEmpty()) "Play all" else null,
                         onAction = { onPlayQueue(homeQuickPicks, 0) },
                         menu = listOf("Refresh Quick Picks" to { viewModel.refreshQuickPicks() }),
@@ -508,7 +507,7 @@ fun HomeScreen(
             // ---- Your mixes ----------------------------------------------------
             if (mixes.isNotEmpty()) {
                 item(key = "mixes-title") {
-                    HomeSectionTitle(title = "Your mixes", subtitle = "Made for you, new every day")
+                    HomeSectionTitle(title = "Your mixes")
                 }
                 item(key = "mixes") {
                     HomeMixesRow(
@@ -535,7 +534,6 @@ fun HomeScreen(
                         val tracks = shelf.items.filterIsInstance<HomeViewModel.ShelfItem.Track>().map { it.track }
                         HomeShelfRow(
                             title = shelf.spec.title,
-                            subtitle = shelf.spec.subtitle,
                             items = shelf.items,
                             onClick = { item ->
                                 // A song on a song shelf plays the shelf from there.
@@ -564,35 +562,14 @@ fun HomeScreen(
     // Pin/Unpin to Speed dial — reachable via long-press on either a Speed
     // dial tile or a Quick Picks row, since Speed dial tiles have no room
     // for an inline 3-dot button of their own at that tile size.
-    val collectionItem = collectionSheetItem
-    if (collectionItem != null) {
-        GlassSheet(onDismissRequest = { collectionSheetItem = null }) {
-            CollectionActionsContent(
-                collection = collectionItem,
-                onOpen = {
-                    collectionSheetItem = null
-                    onOpenCollection(collectionItem)
-                },
-                onPlay = {
-                    collectionSheetItem = null
-                    layoutScope.launch { playCollection(app, collectionItem, shuffle = false, onPlayQueue) }
-                },
-                onShuffle = {
-                    collectionSheetItem = null
-                    layoutScope.launch { playCollection(app, collectionItem, shuffle = true, onPlayQueue) }
-                },
-                onShare = {
-                    collectionSheetItem = null
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_TEXT, collectionItem.url)
-                    }
-                    runCatching { context.startActivity(android.content.Intent.createChooser(send, "Share ${collectionItem.title}")) }
-                        .onFailure { ToastController.show("Couldn't open share") }
-                },
-            )
-        }
-    }
+    // Albums and playlists: the same menu as in Search and Explore (Play,
+    // Shuffle, Play next, Add to queue, Favorites, Save to Playlists,
+    // Download, Share).
+    com.whiplash.music.ui.search.CollectionMenuSheet(
+        collection = collectionSheetItem,
+        onDismiss = { collectionSheetItem = null },
+        onOpen = onOpenCollection,
+    )
 
     val sheetItem = actionsSheetItem
     if (sheetItem != null) {
@@ -618,7 +595,7 @@ fun HomeScreen(
                     actionsSheetItem = null
                 },
                 onStartRadio = if (sheetItem is PlayableItem.YoutubeTrack) {
-                    { app.playbackController.playNow(sheetItem); actionsSheetItem = null }
+                    { app.playbackController.startRadio(sheetItem); actionsSheetItem = null }
                 } else null,
                 onShare = if (sheetItem is PlayableItem.YoutubeTrack) {
                     { com.whiplash.music.ui.player.shareYoutubeTrack(context, sheetItem); actionsSheetItem = null }
@@ -812,20 +789,4 @@ internal fun HomeRefreshIndicator(
         color = WhiplashColors.accent,
         modifier = modifier,
     )
-}
-
-/** Fetches an album/playlist's tracks and plays them (shuffled if asked). */
-private suspend fun playCollection(
-    app: WhiplashApplication,
-    collection: com.whiplash.music.domain.model.YoutubePlaylistResult,
-    shuffle: Boolean,
-    onPlayQueue: (List<PlayableItem>, Int) -> Unit,
-) {
-    ToastController.show("Loading ${collection.title}…")
-    val tracks = runCatching { app.youtubeDetailProvider.getPlaylistDetail(collection.url).tracks }.getOrNull()
-    if (tracks.isNullOrEmpty()) {
-        ToastController.show("Couldn't load ${collection.title}")
-        return
-    }
-    onPlayQueue(if (shuffle) tracks.shuffled() else tracks, 0)
 }

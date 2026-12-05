@@ -124,6 +124,7 @@ private fun moodColors(label: String): Pair<Color, Color> = when (label) {
  */
 @Composable
 internal fun HomeGreetingHeader(
+    showGreeting: Boolean,
     greeting: String,
     line: String,
     moods: List<HomeMood>,
@@ -132,7 +133,8 @@ internal fun HomeGreetingHeader(
 ) {
     val accent = WhiplashColors.accent
     Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceMd)) {
-        Row(
+        // Settings › Greeting card; the mood pills stay either way.
+        if (showGreeting) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(WhiplashRadius.large))
@@ -228,26 +230,15 @@ private fun MoodTile(
 @Composable
 internal fun HomeSectionTitle(
     title: String,
-    subtitle: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     menu: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = GlassTokens.spaceSm),
-        // Actions line up with the title (the bottom line), not with the reason above it.
-        verticalAlignment = if (subtitle == null) Alignment.CenterVertically else Alignment.Bottom,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = GlassTokens.spaceSm)) {
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WhiplashColors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
@@ -257,7 +248,7 @@ internal fun HomeSectionTitle(
                 // instead of running under the buttons.
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { this.contentDescription = listOfNotNull(title, subtitle).joinToString(", ") },
+                modifier = Modifier.semantics { this.contentDescription = title },
             )
         }
         if (actionLabel != null && onAction != null) {

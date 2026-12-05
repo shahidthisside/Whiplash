@@ -40,6 +40,8 @@ class AppStartupPreloader(
     private val finishedSince: suspend (Long) -> Int = { 0 },
     private val network: () -> QuickPicksRefreshPolicy.Network = { QuickPicksRefreshPolicy.Network.UNMETERED },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Onboarding picks as searches ([com.whiplash.music.ui.home.QuickPicksQueries.fromTaste]). */
+    private val tasteQueries: suspend () -> List<String> = { emptyList() },
 ) {
 
     suspend fun preload() = kotlinx.coroutines.coroutineScope {
@@ -55,7 +57,8 @@ class AppStartupPreloader(
 
         // Counted by main artist, like Home, so the searches are the ones Home runs.
         val topArtists = com.whiplash.music.domain.model.rankArtists(recentlyPlayed.map { it.artist }, MAX_BLEND_ARTISTS)
-        val queries = if (topArtists.isEmpty()) listOf(QUICK_PICKS_QUERY) else topArtists.map { "$it songs" }
+        val taste = withTimeoutOrNull(HISTORY_TIMEOUT_MS) { runCatching { tasteQueries() }.getOrNull() }.orEmpty()
+        val queries = com.whiplash.music.ui.home.QuickPicksQueries.blend(topArtists, taste)
 
         val saved = runCatching { quickPicksSnapshot?.readSaved() }.getOrNull()
         val net = runCatching { network() }.getOrDefault(QuickPicksRefreshPolicy.Network.UNMETERED)
@@ -108,7 +111,6 @@ class AppStartupPreloader(
         const val SAVED_QUICK_PICKS_ARTWORK = 12
         const val MAX_BLEND_ARTISTS = 5
         const val MAX_ARTWORK_PER_QUERY = 6
-        const val QUICK_PICKS_QUERY = "popular music 2026"
     }
 }
 

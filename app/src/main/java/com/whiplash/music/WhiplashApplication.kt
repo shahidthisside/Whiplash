@@ -160,6 +160,17 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         )
     }
 
+    /** Explore's new releases, charts and moods, from YouTube Music's own pages. */
+    val exploreFeedRepository: com.whiplash.music.data.repository.ExploreFeedRepository by lazy {
+        com.whiplash.music.data.repository.ExploreFeedRepository(
+            explore = { innerTube.explore() },
+            charts = { innerTube.charts() },
+            moodsAndGenres = { innerTube.moodsAndGenres() },
+            moodCategory = { params -> innerTube.moodCategory(params) },
+            cacheFile = java.io.File(filesDir, "explore_feed.json"),
+        )
+    }
+
     /** Radio and "related" songs: YouTube Music's own API, NewPipe as the fallback. */
     val musicSources: com.whiplash.music.recommend.MusicSources by lazy {
         com.whiplash.music.recommend.MusicSources(
@@ -207,7 +218,12 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
     }
 
     val youtubeSearchRepository: YoutubeSearchRepository by lazy {
-        YoutubeSearchRepository(youtubeSearchProvider, database.searchCacheDao(), database.searchHistoryDao())
+        YoutubeSearchRepository(
+            youtubeSearchProvider,
+            database.searchCacheDao(),
+            database.searchHistoryDao(),
+            musicSuggestions = { q -> innerTube.searchSuggestions(q) },
+        )
     }
 
     val lrcLibProvider: LrcLibProvider by lazy { LrcLibProvider(okHttpClient) }
@@ -351,6 +367,8 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
         // "accept YouTube cookies" setting does. Needed for song radio.
         org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.setConsentAccepted(true)
         playbackController.connect()
+        // Keeps a home screen widget (if one is placed) in step with the player.
+        com.whiplash.music.widget.PlayerWidget.start(this)
         // Generated covers for songs without art follow Settings › Appearance, live.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default).launch {
             settingsRepository.generatedCoverConfig.collect { com.whiplash.music.artwork.GeneratedCover.config.value = it }
@@ -415,6 +433,13 @@ class WhiplashApplication : Application(), coil.ImageLoaderFactory {
                             cloudSyncManager.isMetered() -> com.whiplash.music.ui.home.QuickPicksRefreshPolicy.Network.METERED
                             else -> com.whiplash.music.ui.home.QuickPicksRefreshPolicy.Network.UNMETERED
                         }
+                    },
+                    tasteQueries = {
+                        com.whiplash.music.ui.home.QuickPicksQueries.fromTaste(
+                            settingsRepository.tasteLanguages.first(),
+                            settingsRepository.tasteGenres.first(),
+                            settingsRepository.tasteArtists.first(),
+                        )
                     },
                 ).preload()
             }

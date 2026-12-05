@@ -151,14 +151,13 @@ internal fun ShelfHeroCard(
 @Composable
 internal fun HomeShelfRow(
     title: String,
-    subtitle: String?,
     items: List<HomeViewModel.ShelfItem>,
     onClick: (HomeViewModel.ShelfItem) -> Unit,
     onLongClick: (HomeViewModel.ShelfItem) -> Unit,
     onPlayAll: (() -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.spaceSm)) {
-        HomeSectionTitle(title = title, subtitle = subtitle, actionLabel = onPlayAll?.let { "Play all" }, onAction = onPlayAll)
+        HomeSectionTitle(title = title, actionLabel = onPlayAll?.let { "Play all" }, onAction = onPlayAll)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(GlassTokens.spaceMd),
             contentPadding = PaddingValues(end = GlassTokens.spaceMd),
@@ -310,55 +309,8 @@ internal fun ShelfSkeleton() {
     }
 }
 
-/** Long-press menu for an album or playlist card. */
-@Composable
-internal fun CollectionActionsContent(
-    collection: YoutubePlaylistResult,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    onShuffle: () -> Unit,
-    onShare: () -> Unit,
-) {
-    Column {
-        Text(
-            text = collection.title,
-            style = MaterialTheme.typography.titleMedium,
-            color = WhiplashColors.textPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        collection.subtitle().takeIf { it.isNotBlank() }?.let {
-            Text(text = it, style = MaterialTheme.typography.bodySmall, color = WhiplashColors.textSecondary, maxLines = 1)
-        }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(GlassTokens.spaceSm))
-        val kind = if (collection.isAlbum) "album" else "playlist"
-        ActionRow(Icons.AutoMirrored.Filled.OpenInNew, "Open $kind", onOpen)
-        ActionRow(Icons.Filled.PlayArrow, "Play", onPlay)
-        ActionRow(Icons.Filled.Shuffle, "Shuffle", onShuffle)
-        ActionRow(Icons.Filled.Share, "Share", onShare)
-    }
-}
-
-@Composable
-private fun ActionRow(icon: ImageVector, text: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = GlassTokens.spaceMd),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = WhiplashColors.textPrimary)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = WhiplashColors.textPrimary,
-            modifier = Modifier.padding(start = GlassTokens.spaceMd),
-        )
-    }
-}
-
 private fun YoutubePlaylistResult.subtitle(): String {
+    subtitle?.takeIf { it.isNotBlank() }?.let { return it }
     val kind = if (isAlbum) "Album" else "Playlist"
     val count = trackCount?.takeIf { it > 0 }?.let { if (it == 1L) "1 song" else "$it songs" }
     return listOfNotNull(kind, uploaderName?.takeIf { it.isNotBlank() }, count).joinToString(" · ")

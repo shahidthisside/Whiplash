@@ -93,6 +93,9 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val quickPicksPeek: StateFlow<Boolean> = settingsRepository.quickPicksPeek
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    /** Settings › Greeting card. */
+    val homeGreetingEnabled: StateFlow<Boolean> = settingsRepository.homeGreetingEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val homeShelvesEnabled: StateFlow<Boolean?> = settingsRepository.homeShelvesEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -469,7 +472,7 @@ class HomeViewModel(
                             .rethrowCancellation().getOrDefault(emptyList())
                     }
                     _moodSongs.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { songs.await().withoutNearDuplicates() }.take(MOOD_SONGS)
-                    _moodPlaylists.value = lists.await().take(MAX_SHELF_ITEMS)
+                    _moodPlaylists.value = lists.await().distinctBy { it.url }.take(MAX_SHELF_ITEMS)
                 }
             } finally {
                 if (_selectedMood.value == next) _isLoadingMood.value = false
@@ -509,7 +512,7 @@ class HomeViewModel(
             ) { l, g, a -> Triple(l, g, a) }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { viewModelScope.launch { fetchQuickPicks(automatic = false) } }
+                .collect { refreshQuickPicks() }
         }
     }
 
@@ -577,8 +580,14 @@ class HomeViewModel(
      * section-scoped button should not drive the screen-wide pull indicator.
      */
     fun refreshQuickPicks() {
-        viewModelScope.launch { fetchQuickPicks(automatic = false) }
+        // One at a time: a second tap (or new taste picks) restarts the
+        // fetch, so the spinner and the list follow the latest one only.
+        manualQuickPicksJob?.cancel()
+        autoJob?.cancel()
+        manualQuickPicksJob = viewModelScope.launch { fetchQuickPicks(automatic = false) }
     }
+
+    private var manualQuickPicksJob: kotlinx.coroutines.Job? = null
 
     /**
      * Refreshes the **whole** Home screen — both Speed dial and Quick Picks —
@@ -789,10 +798,7 @@ class HomeViewModel(
         // Onboarding picks fill whatever listening history doesn't cover yet, so
         // Home is personal from the first launch and gradually becomes all
         // history. Nothing picked and nothing played: the generic default.
-        val fromHistory = topArtists.map { "$it songs" }
-        val fromTaste = tasteQueries()
-        if (fromHistory.isEmpty() && fromTaste.isEmpty()) return listOf(QUICK_PICKS_QUERY)
-        return (fromHistory + fromTaste).distinct().take(MAX_BLEND_ARTISTS)
+        return QuickPicksQueries.blend(topArtists, tasteQueries())
     }
 
     /** The listener's top artists from recent plays, most played first. */
@@ -835,20 +841,11 @@ class HomeViewModel(
      * Artists are shuffled so a refresh brings a different mix.
      */
     private suspend fun tasteQueries(): List<String> {
-        val languages = settingsRepository.tasteLanguages.first()
-        val genres = settingsRepository.tasteGenres.first()
-        val artists = settingsRepository.tasteArtists.first()
-        val artistQ = artists.shuffled().map { "$it songs" }
-        val genreQ = genres.mapIndexedNotNull { i, name ->
-            val q = com.whiplash.music.ui.onboarding.OnboardingCatalog.genre(name)?.query ?: return@mapIndexedNotNull null
-            val lang = languages.getOrNull(i % languages.size.coerceAtLeast(1))
-            if (lang != null && lang != "English") "${lang.lowercase()} $q" else q
-        }
-        val languageQ = languages.map { "latest ${it.lowercase()} songs" }
-        val lists = listOf(artistQ, genreQ, languageQ)
-        val out = mutableListOf<String>()
-        for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) for (l in lists) l.getOrNull(i)?.let { out += it }
-        return out
+        return QuickPicksQueries.fromTaste(
+            settingsRepository.tasteLanguages.first(),
+            settingsRepository.tasteGenres.first(),
+            settingsRepository.tasteArtists.first(),
+        )
     }
 
     /**
